@@ -221,3 +221,24 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Sentinel AI - Local data and secrets
+.venv/
+.env
+.env.*
+!.env.example
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+raw-alerts/
+backend/data/*
+!backend/data/.gitkeep
+
+# Frontend dependencies
+node_modules/
+dist/
+
+# IDE settings
+.vscode/

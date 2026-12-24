@@ -1,0 +1,165 @@
+
+[
+  {
+    "@timestamp": "2026-12-24T15:00:00Z",
+    "host": {
+      "name": "DEMO-WS-01"
+    },
+    "wazuh": {
+      "event": {
+        "id": "sentinel-demo-001"
+      },
+      "agent": {
+        "name": "DEMO-WS-01"
+      },
+      "integration": {
+        "name": "windows"
+      },
+      "rule": {
+        "id": "demo-windows-auth",
+        "title": "Logon failed - demo.user",
+        "level": "low",
+        "mitre": {
+          "tactic": {
+            "name": ["Credential Access"]
+          },
+          "technique": {
+            "id": ["T1110"]
+          }
+        }
+      }
+    },
+    "event": {
+      "code": "4625",
+      "outcome": "failure",
+      "action": "authentication-failure"
+    },
+    "source": {
+      "ip": "::1"
+    },
+    "user": {
+      "name": "demo.user"
+    },
+    "message": "An account failed to log on. Status: 0xc000006d. SubStatus: 0xc000006a. Logon Type: 2. Account Name: demo.user. Source Network Address: ::1."
+  },
+  {
+    "@timestamp": "2026-12-24T15:08:00Z",
+    "host": {
+      "name": "demo-linux-01"
+    },
+    "wazuh": {
+      "event": {
+        "id": "sentinel-demo-002"
+      },
+      "agent": {
+        "name": "DEMO-LINUX-01"
+      },
+      "integration": {
+        "name": "system-auth"
+      },
+      "rule": {
+        "id": "demo-linux-auth",
+        "title": "Failed authentication attempt - demo-admin",
+        "level": "low",
+        "mitre": {
+          "tactic": {
+            "name": ["Credential Access"]
+          },
+          "technique": {
+            "id": ["T1110"]
+          }
+        }
+      }
+    },
+    "event": {
+      "action": "authentication-failure",
+      "outcome": "failure"
+    },
+    "source": {
+      "ip": "192.0.2.40"
+    },
+    "user": {
+      "name": "demo-admin"
+    },
+    "process": {
+      "name": "sshd"
+    },
+    "message": "Failed password for demo-admin from 192.0.2.40 port 36102 ssh2"
+  },
+  {
+    "@timestamp": "2026-12-24T15:14:00Z",
+    "host": {
+      "name": "demo-linux-01"
+    },
+    "wazuh": {
+      "event": {
+        "id": "sentinel-demo-003"
+      },
+      "agent": {
+        "name": "DEMO-LINUX-01"
+      },
+      "integration": {
+        "name": "wazuh-fim"
+      },
+      "rule": {
+        "id": "demo-file-integrity",
+        "title": "File modified - /opt/demo/test.txt",
+        "level": "medium",
+        "mitre": {
+          "tactic": {
+            "name": ["Impact"]
+          },
+          "technique": {
+            "id": ["T1565"]
+          }
+        }
+      }
+    },
+    "event": {
+      "action": "modified"
+    },
+    "file": {
+      "path": "/opt/demo/test.txt",
+      "owner": "root"
+    },
+    "message": "File integrity monitoring detected a content modification in /opt/demo/test.txt. Authorization has not been established."
+  },
+  {
+    "@timestamp": "2026-12-24T15:30:00Z",
+    "host": {
+      "name": "DEMO-WS-01"
+    },
+    "wazuh": {
+      "event": {
+        "id": "sentinel-demo-004"
+      },
+      "agent": {
+        "name": "DEMO-WS-01"
+      },
+      "integration": {
+        "name": "windows"
+      },
+      "rule": {
+        "id": "demo-powershell",
+        "title": "Files searched for passwords (PowerShell)",
+        "level": "high",
+        "mitre": {
+          "tactic": {
+            "name": ["Credential Access"]
+          },
+          "technique": {
+            "id": ["T1552"]
+          }
+        }
+      }
+    },
+    "event": {
+      "code": "4104",
+      "outcome": "success"
+    },
+    "user": {
+      "id": "S-1-5-18"
+    },
+    "message": "$f = Join-Path $env:TEMP ([IO.Path]::GetRandomFileName()); secedit /export /cfg $f; Get-Content $f | Select-String PasswordHistorySize; Remove-Item $f"
+  }
+]
