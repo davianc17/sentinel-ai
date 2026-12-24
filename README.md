@@ -1,8 +1,14 @@
-# Sentinel AI
+﻿# Sentinel AI
 
 **Local AI-powered security operations and incident investigation platform.**
 
 Sentinel AI transforms Wazuh security findings into structured, actionable investigations using local large language model inference. Developed alongside a virtualized enterprise cybersecurity home lab, Sentinel demonstrates the integration of security monitoring, full-stack software engineering, and applied artificial intelligence.
+
+## Video Demonstration
+
+[![Watch the Sentinel AI Demonstration](https://img.youtube.com/vi/to7COcyVQFg/maxresdefault.jpg)](https://www.youtube.com/watch?v=to7COcyVQFg)
+
+[Watch the full demonstration on YouTube](https://www.youtube.com/watch?v=to7COcyVQFg)
 
 ## Application Preview
 
