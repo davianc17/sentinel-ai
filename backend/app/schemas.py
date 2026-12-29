@@ -1,4 +1,10 @@
+from datetime import datetime
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict
+
+
+TelemetryOrigin = Literal["synthetic", "operational", "unknown"]
 
 
 class AlertResponse(BaseModel):
@@ -7,6 +13,12 @@ class AlertResponse(BaseModel):
     id: int
     event_id: str
     timestamp: str
+    normalized_timestamp: str
+    original_timestamp: str
+    original_severity: str | None
+    origin: TelemetryOrigin
+    source_key: str
+    imported_at: str | None
     agent_name: str
     hostname: str | None
     title: str
@@ -24,6 +36,21 @@ class AlertResponse(BaseModel):
 
 class AlertDetail(AlertResponse):
     raw_data: dict
+    raw_document: dict | None
+
+
+class AlertPage(BaseModel):
+    items: list[AlertResponse]
+    next_cursor: int | None
+
+
+class DashboardSummary(BaseModel):
+    severity_counts: dict[str, int]
+    origin_counts: dict[TelemetryOrigin, int]
+    total_alerts: int
+    observed_assets: int
+    investigated_alerts: int
+    recent_alerts: list[AlertResponse]
 
 
 class ImportResponse(BaseModel):
@@ -31,9 +58,6 @@ class ImportResponse(BaseModel):
     duplicates: int
     failed: int
     errors: list[str]
-
-
-from typing import Literal
 
 
 class AlertAnalysis(BaseModel):
@@ -60,9 +84,6 @@ class AnalysisResponse(BaseModel):
     duration_seconds: float
     analysis: AlertAnalysis
 
-
-
-from datetime import datetime
 
 
 class InvestigationResponse(AnalysisResponse):

@@ -12,6 +12,7 @@ import type {
   AIHealthResponse,
   HealthResponse,
   ImportResponse,
+  TelemetryOrigin,
 } from '../types/security'
 
 export default function Settings() {
@@ -22,6 +23,8 @@ export default function Settings() {
     useState<AIHealthResponse | null>(null)
 
   const [files, setFiles] = useState<File[]>([])
+  const [origin, setOrigin] = useState<TelemetryOrigin>('unknown')
+  const [sourceKey, setSourceKey] = useState('manual')
   const [result, setResult] =
     useState<ImportResponse | null>(null)
 
@@ -113,7 +116,10 @@ export default function Settings() {
         throw new Error('No alert documents found.')
       }
 
-      const response = await api.importAlerts(documents)
+      if (!/^[a-z0-9][a-z0-9._-]{0,79}$/.test(sourceKey)) {
+        throw new Error('Source key must start with a lowercase letter or digit and contain only lowercase letters, digits, dots, hyphens or underscores.')
+      }
+      const response = await api.importAlerts(documents, origin, sourceKey)
       setResult(response)
 
     } catch (err) {
@@ -265,10 +271,26 @@ export default function Settings() {
         <p className="mt-3 text-sm text-slate-400">
           Upload individual Wazuh JSON findings or JSON
           arrays containing multiple findings.
-          Duplicate events are automatically skipped.
+          Each batch supports up to 500 findings and a 10 MiB JSON request.
+          Reuse the same origin and source key when importing from the same feed.
         </p>
 
         <div className="mt-5 rounded-xl border border-dashed border-slate-700 bg-[#080e19] p-6">
+          <div className="mb-5 flex flex-wrap gap-4 text-sm text-slate-300">
+            <label className="flex flex-col gap-2">
+              Telemetry origin
+              <select value={origin} disabled={importing} onChange={e => setOrigin(e.target.value as TelemetryOrigin)} className="rounded-lg border border-slate-700 bg-[#0d1524] px-3 py-2">
+                <option value="unknown">Unknown origin</option>
+                <option value="synthetic">Synthetic or demo</option>
+                <option value="operational">Operational</option>
+              </select>
+            </label>
+            <label className="flex flex-col gap-2">
+              Source key
+              <input value={sourceKey} maxLength={80} disabled={importing} onChange={e => setSourceKey(e.target.value)} className="rounded-lg border border-slate-700 bg-[#0d1524] px-3 py-2" />
+            </label>
+          </div>
+          <p className="mb-4 text-xs text-slate-400">Select Synthetic or demo only for data created for testing. New AI analysis is available for synthetic telemetry.</p>
           <input
             type="file"
             accept=".json,application/json"

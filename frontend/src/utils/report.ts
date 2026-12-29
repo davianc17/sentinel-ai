@@ -32,8 +32,12 @@ export function downloadIncidentReport(
 - Title: ${alert.title}
 - Asset: ${alert.agent_name}
 - Hostname: ${alert.hostname || 'Unknown'}
-- Timestamp: ${alert.timestamp}
-- SIEM Severity: ${alert.severity}
+- Telemetry origin: ${alert.origin}
+- Source key: ${alert.source_key}
+- Original timestamp: ${alert.original_timestamp}
+- Normalized timestamp (UTC): ${alert.normalized_timestamp || 'Unknown'}
+- Original SIEM severity: ${alert.original_severity || 'Unknown'}
+- Normalized SIEM severity: ${alert.severity}
 - Event Code: ${alert.event_code || 'Unknown'}
 - Username: ${alert.username || 'Unknown'}
 - Source IP: ${alert.source_ip || 'Unknown'}

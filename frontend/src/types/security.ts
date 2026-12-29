@@ -1,8 +1,16 @@
 
+export type TelemetryOrigin = 'synthetic' | 'operational' | 'unknown'
+
 export interface Alert {
   id: number
   event_id: string
   timestamp: string
+  normalized_timestamp: string
+  original_timestamp: string
+  original_severity: string | null
+  origin: TelemetryOrigin
+  source_key: string
+  imported_at: string | null
   agent_name: string
   hostname: string | null
   title: string
@@ -20,6 +28,21 @@ export interface Alert {
 
 export interface AlertDetail extends Alert {
   raw_data: Record<string, unknown>
+  raw_document: Record<string, unknown> | null
+}
+
+export interface AlertPage {
+  items: Alert[]
+  next_cursor: number | null
+}
+
+export interface DashboardSummary {
+  severity_counts: Record<string, number>
+  origin_counts: Partial<Record<TelemetryOrigin, number>>
+  total_alerts: number
+  observed_assets: number
+  investigated_alerts: number
+  recent_alerts: Alert[]
 }
 
 export interface AlertAnalysis {

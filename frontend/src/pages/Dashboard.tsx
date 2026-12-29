@@ -19,7 +19,7 @@ import {
 } from 'recharts'
 import { Link } from 'react-router-dom'
 import { api } from '../services/api'
-import type { Alert } from '../types/security'
+import type { DashboardSummary } from '../types/security'
 
 const severityColors: Record<string, string> = {
   critical: '#dc2626',
@@ -27,11 +27,11 @@ const severityColors: Record<string, string> = {
   medium: '#facc15',
   low: '#38bdf8',
   informational: '#64748b',
+  unknown: '#94a3b8',
 }
 
 export default function Dashboard() {
-  const [alerts, setAlerts] = useState<Alert[]>([])
-  const [investigated, setInvestigated] = useState(0)
+  const [summary, setSummary] = useState<DashboardSummary | null>(null)
   const [healthy, setHealthy] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -40,21 +40,14 @@ export default function Dashboard() {
 
     try {
       const [data, health] = await Promise.all([
-        api.getAlerts(),
+        api.getDashboard(),
         api.getHealth(),
       ])
 
       setError('')
-      setAlerts(data)
+      setSummary(data)
       setHealthy(health.status === 'healthy')
 
-      const histories = await Promise.all(
-        data.map(alert => api.getInvestigations(alert.id))
-      )
-
-      setInvestigated(
-        histories.filter(history => history.length > 0).length
-      )
     } catch (err) {
       setHealthy(false)
       setError(
@@ -77,20 +70,14 @@ export default function Dashboard() {
     void Promise.resolve().then(() => loadDashboard())
   }, [])
 
-  const highSeverity = alerts.filter(
-    alert =>
-      alert.severity === 'high' ||
-      alert.severity === 'critical'
-  ).length
-
-  const assets = new Set(
-    alerts.map(alert => alert.agent_name)
-  ).size
+  const alerts = summary?.recent_alerts ?? []
+  const counts = summary?.severity_counts
+  const highSeverity = (counts?.high ?? 0) + (counts?.critical ?? 0)
 
   const metrics = [
     {
       label: 'Total Alerts',
-      value: alerts.length,
+      value: summary?.total_alerts ?? 0,
       icon: ShieldAlert,
       color: 'text-cyan-400',
       description: 'Imported security findings',
@@ -104,14 +91,14 @@ export default function Dashboard() {
     },
     {
       label: 'Investigated Alerts',
-      value: investigated,
+      value: summary?.investigated_alerts ?? 0,
       icon: BrainCircuit,
       color: 'text-violet-400',
       description: 'Alerts with AI analysis',
     },
     {
       label: 'Observed Assets',
-      value: assets,
+      value: summary?.observed_assets ?? 0,
       icon: Server,
       color: 'text-emerald-400',
       description: 'Hosts represented in findings',
@@ -121,7 +108,7 @@ export default function Dashboard() {
   const severityData = Object.keys(severityColors).map(
     severity => ({
       name: severity.charAt(0).toUpperCase() + severity.slice(1),
-      count: alerts.filter(a => a.severity === severity).length,
+      count: counts?.[severity] ?? 0,
       color: severityColors[severity],
     })
   )
@@ -141,6 +128,13 @@ export default function Dashboard() {
           <p className="mt-2 text-sm text-slate-400">
             Monitor imported security findings and AI investigations.
           </p>
+          {summary && (
+            <p className="mt-2 text-xs text-slate-400">
+              {summary.origin_counts.operational ?? 0} operational
+              {' · '}{summary.origin_counts.synthetic ?? 0} synthetic
+              {' · '}{summary.origin_counts.unknown ?? 0} unknown origin
+            </p>
+          )}
         </div>
 
         <button
@@ -195,7 +189,7 @@ export default function Dashboard() {
             Alert Severity Distribution
           </h3>
           <p className="mt-1 text-xs text-slate-500">
-            Original SIEM severity classifications
+            Normalized SIEM severity classifications
           </p>
 
           <div className="mt-6 h-64">
@@ -316,13 +310,16 @@ export default function Dashboard() {
             </thead>
 
             <tbody>
-              {alerts.slice(0, 5).map(alert => (
+              {alerts.map(alert => (
                 <tr
                   key={alert.id}
                   className="border-t border-slate-800 hover:bg-slate-800/30"
                 >
                   <td className="px-5 py-4 font-medium text-slate-200">
                     {alert.title}
+                    <span className="mt-1 block text-xs font-normal text-slate-400">
+                      {alert.origin === 'unknown' ? 'unknown origin' : alert.origin}
+                    </span>
                   </td>
                   <td className="px-5 py-4 text-slate-400">
                     {alert.agent_name}
@@ -340,7 +337,7 @@ export default function Dashboard() {
                     </span>
                   </td>
                   <td className="whitespace-nowrap px-5 py-4 text-slate-400">
-                    {new Date(alert.timestamp).toLocaleString()}
+                    {alert.normalized_timestamp ? new Date(alert.timestamp).toLocaleString() : 'Unknown'}
                   </td>
                 </tr>
               ))}

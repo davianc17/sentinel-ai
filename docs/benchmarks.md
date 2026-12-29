@@ -1,0 +1,121 @@
+# Sentinel AI engineering benchmarks
+
+This record separates reproduced measurements from historical reports. Append dated results and retain earlier data when revising a benchmark. Cite the relevant entry when using a result in the README, portfolio, or resume.
+
+## December 29, 2026 — Reproduced measurements
+
+All current results were measured on the uncommitted Milestone 2 working tree based on `26164a6`. The host ran Windows 11 (build 26300) on an AMD Ryzen 7 9800X3D with 16 logical CPUs. Python was 3.12.10 and SQLite was 3.49.1. All backend inputs were generated or checked-in synthetic fixtures. No live SIEM, model, operational telemetry, or application database was involved.
+
+### Dashboard backend performance and scalability
+
+The baseline reconstructs the query path from `26164a6` on the current schema. It loads the full alert list, then runs the per-alert investigation endpoint logic with a fresh session for each alert. The current path calls the aggregate dashboard implementation. Both paths use the same in-memory SQLite store and SQLAlchemy 2.1.10. The benchmark counts SQL `SELECT` statements, times each path with `perf_counter`, and checks that totals, investigated-alert counts, asset counts, severity counts, and the five most recent IDs match on every pair.
+
+The datasets contain 100, 1,000, and 5,000 alerts, each with 25 distinct synthetic assets, four balanced severity levels, a small synthetic evidence payload per alert, and one investigation per four alerts. Each size used two warmups and **seven measured runs per path**, with alternating path order.
+
+Reproduce from the repository root with backend requirements installed in `backend/.venv`:
+
+```powershell
+Set-Location backend
+.\.venv\Scripts\python.exe -B benchmark_dashboard.py --sizes 100 1000 5000 --runs 7 --warmups 2
+```
+
+| Alerts / investigations | SQL SELECTs, baseline → current | Absolute and percentage decrease | Median backend time, baseline → current | Absolute and percentage decrease |
+|---|---:|---:|---:|---:|
+| 100 / 25 | 201 → 4 | 197 (98.01%) | 18.285 → 0.490 ms | 17.795 ms (97.32%) |
+| 1,000 / 250 | 2,001 → 4 | 1,997 (99.80%) | 184.929 → 0.976 ms | 183.953 ms (99.47%) |
+| 5,000 / 1,250 | 10,001 → 4 | 9,997 (99.96%) | 950.261 → 2.923 ms | 947.338 ms (99.69%) |
+
+Percentage decrease uses `(baseline - current) / baseline × 100`. Time values are rounded to 0.001 ms. Query counts were identical across measured runs for each path and size.
+
+| Alerts | Baseline timing samples in ms | Current timing samples in ms |
+|---:|---|---|
+| 100 | 18.285, 18.576, 18.055, 18.545, 18.228, 18.116, 18.564 | 0.571, 0.438, 0.497, 0.435, 0.510, 0.449, 0.490 |
+| 1,000 | 198.807, 182.222, 183.639, 184.929, 187.869, 184.652, 192.605 | 1.090, 0.681, 1.308, 0.725, 1.154, 0.689, 0.976 |
+| 5,000 | 941.059, 987.532, 953.951, 950.261, 952.808, 914.491, 949.161 | 4.718, 3.515, 2.923, 1.865, 3.281, 2.186, 2.847 |
+
+**Limits.** This measures sequential backend database and Python work. The old browser issued parallel requests. HTTP transport, response serialization, browser rendering, disk I/O, health checks, AI calls, and concurrent dashboard traffic were outside the timing boundary. The baseline ran on the current schema and package versions. Host scheduling, caches, and instrumentation affect elapsed time, especially for sub-millisecond samples. Four SELECTs does not imply constant execution time as row counts grow. No production latency or throughput claim follows from these timings.
+
+A separate CLI smoke run with `--sizes 1 7 --runs 2 --warmups 0` verified result parity on tiny datasets in the same environment. With one alert and one investigation, the aggregate path used four SELECTs versus three for the baseline, an increase of one (33.33%). With seven alerts and two investigations, it used four versus 15, a decrease of 11 (73.33%). Both smoke cases include cold-start work and had only two samples per path, so their timings are excluded from the warmed comparison.
+
+### Automated testing, ingestion reliability, and security controls
+
+Three independent process runs each passed **9/9 HTTP and migration tests** and **4/4 normalization fixtures**, for 27 and 12 passing test executions respectively. Every suite used fresh temporary SQLite files, generated test findings, and mocked inference. The normalization smoke script reused the four checked-in synthetic findings. There was no comparable pre-Milestone 2 HTTP or migration suite, so no improvement percentage is reported.
+
+| Control or behavior | Observed outcome across three runs |
+|---|---|
+| Concurrent replay | Each run sent eight overlapping imports for one source-scoped event. All three runs produced one insert and seven duplicate results each. |
+| Migration and batch failure handling | All three runs preserved legacy IDs, evidence, and investigation rows on upgrade and verified rollback for both forced migration and storage failures. |
+| Request bounds | All three runs rejected a 501-document batch and oversized bodies with ordinary, absent, and understated length headers. Streaming boundary tests used a reduced cap to exercise the same logic. |
+| Inference boundaries | All six analysis requests against generated records labeled unknown-origin or operational were refused before the mocked analyzer was called. All three runs also rejected a configured non-loopback inference endpoint. |
+
+```powershell
+Set-Location backend
+foreach ($run in 1..3) {
+    .\.venv\Scripts\python.exe -B -m unittest discover -q
+    if ($LASTEXITCODE -ne 0) { throw "Backend suite failed" }
+    .\.venv\Scripts\python.exe -B test_normalizer.py
+    if ($LASTEXITCODE -ne 0) { throw "Normalization check failed" }
+}
+```
+
+**Limits.** Standard TestClient ran outside the restricted Windows socket sandbox because that sandbox blocks asyncio socket-pair startup. The runs reuse the same test cases and measure regression behavior. They do not establish an uptime rate, adversarial coverage, or model accuracy.
+
+### Production JavaScript size baseline
+
+Three production builds of the same source and lockfile on Node 26.15.1 and Vite 8.4.6 emitted one main JavaScript chunk of **726,094 bytes** each time. Vite displayed **212.05 kB gzip** each time and warned that the minified chunk exceeded 500 kB. This establishes a baseline for future frontend optimization. No earlier comparable bundle measurement or improvement percentage is available.
+
+```powershell
+Set-Location frontend
+foreach ($run in 1..3) {
+    npm.cmd run build
+    if ($LASTEXITCODE -ne 0) { throw "Production build failed" }
+    Get-ChildItem -LiteralPath dist/assets -Filter '*.js' | Select-Object Name, Length
+}
+```
+
+**Limits.** This measures emitted artifact size. The decimal gzip value is rounded by Vite. Dependencies, build settings, compression, and chunking must be comparable when evaluating future results. Browser transfer and runtime performance were not measured.
+
+### In-process API latency, ingestion throughput, and duplicate contention
+
+December 29, 2026, on the uncommitted Milestone 2 working tree based on `26164a6`. This is the first measurement using this method. The database-path dashboard benchmark above has a different timing boundary and is not a comparable baseline. No improvement percentages are available for these endpoints.
+
+The script uses standard FastAPI TestClient in process and a fresh temporary file-backed SQLite database per dataset size. It ran on the Windows 11, Python 3.12.10, and SQLite 3.49.1 environment above. Seeds contain 25 synthetic assets and one investigation per four findings. Each size has three warmup rounds and 20 measured rounds. Each round measures the dashboard, a first page capped at 50 alerts, and a 100-finding import. Four workers start a same-event import together each round. The script checks for one winner and three duplicate responses, then removes all trial imports outside the timing interval to preserve the starting dataset size.
+
+```powershell
+Set-Location backend
+.\.venv\Scripts\python.exe -B benchmark_ingestion.py --sizes 100 1000 5000 --runs 20 --warmups 3
+```
+
+| Seed alerts | Dashboard median / p95 | Alert page median / p95 | 100-finding import median / p95 | Findings/s at median batch time | Concurrent duplicate submissions median / p95 | Races passed |
+|---:|---:|---:|---:|---:|---:|---:|
+| 100 | 3.472 / 3.969 ms | 3.307 / 3.761 ms | 43.199 / 45.588 ms | 2,315 | 40.258 / 69.336 ms | 20/20 |
+| 1,000 | 4.899 / 5.660 ms | 3.342 / 3.899 ms | 42.968 / 44.074 ms | 2,327 | 39.043 / 82.928 ms | 20/20 |
+| 5,000 | 13.285 / 14.395 ms | 3.532 / 3.817 ms | 43.251 / 44.833 ms | 2,312 | 40.205 / 75.576 ms | 20/20 |
+
+Each median and nearest-rank p95 uses 20 samples, except concurrent submission latency, which uses 80 requests from 20 four-way races per dataset. The 60 measured races produced 60 inserts and 180 duplicate responses. Batch throughput is 100 divided by the median elapsed seconds for one request.
+
+**Limits.** The timer includes the in-process ASGI request, validation, database work, and response serialization. It excludes real networking, client-side JSON decoding, TLS, browser rendering, and live providers. Thread scheduling, OS file cache, SQLite writer contention, and the small number of rounds affect the tails. Batch throughput here measures a single client in a synthetic scenario and does not establish sustained or production capacity.
+
+### Milestone 3 offline connector regression verification
+
+December 29, 2026, on the uncommitted Milestone 3 worktree based on `26164a6`. On the same Windows/Python environment noted above, 12 new offline Wazuh tests passed in a focused run and again in a full 21-test backend run. The previous suite contained nine tests. The 12-test increase measures added regression scenarios, not a percentage change in coverage or an improvement in throughput.
+
+```powershell
+Set-Location backend
+.\.venv\Scripts\python.exe -B -m unittest test_wazuh -v
+.\.venv\Scripts\python.exe -B -m unittest discover -v
+```
+
+Tests used temporary file-backed SQLite stores and synthetic responses via HTTPX MockTransport. The largest individual traversal fixture contained three distinct findings across two pages. Checks included exact cursor preservation, duplicate replay, rollback, stale concurrent checkpoint rejection, retry bounds, and TLS client configuration. The mock transport verifies client settings without conducting a certificate handshake. No elapsed-time comparison or live connector throughput was measured. The previous performance baselines and scripts remain unchanged.
+
+## December 24, 2026 — Historical reports
+
+The v0.1.0-era README in commit `3758386` reported **4/4 original Wazuh findings** and **4/4 synthetic findings** passing normalization. It also reported successful lint, type checking, production build, Python compilation and dependency checks, and manual verification of duplicate handling, persistence, and report export. These are historical reports. That record did not retain the original execution logs, number of runs, exact environment, private input artifacts, or comparable baseline. The original findings were not accessed or reproduced. The current synthetic suite is reported separately above.
+
+Inspect the original record with `git show 3758386:README.md`. The historical README lists reproduction commands for the public checks. It supplies no procedure for reproducing the private-data result.
+
+## Potential resume-ready accomplishments
+
+- Replaced per-alert dashboard queries with SQLite aggregates and a bounded recent-alert query, cutting SQL reads from 10,001 to 4 at 5,000 synthetic findings in a seven-run benchmark against the reconstructed legacy path.
+- Built source-scoped, transactional telemetry ingestion and verified that eight overlapping submissions produced one stored event and seven duplicate results in each of three isolated test runs.
+- Added nine automated API and SQLite migration tests covering concurrency, rollback, request limits, pagination, dashboard metrics, and inference boundaries. All nine passed in three consecutive isolated runs.

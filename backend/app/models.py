@@ -1,20 +1,30 @@
-from sqlalchemy import String, Text, Integer, JSON
+from sqlalchemy import String, Text, Integer, JSON, Index, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 from app.database import Base
 
 
 class Alert(Base):
     __tablename__ = "alerts"
+    __table_args__ = (
+        UniqueConstraint("origin", "source_key", "event_id"),
+        Index("ix_alerts_timeline", "normalized_timestamp", "id"),
+        Index("ix_alerts_agent_name", "agent_name"),
+    )
 
     id: Mapped[int] = mapped_column(
         Integer, primary_key=True
     )
 
-    event_id: Mapped[str] = mapped_column(
-        String(255), unique=True, index=True
-    )
+    event_id: Mapped[str] = mapped_column(String(255))
 
     timestamp: Mapped[str] = mapped_column(String(100))
+    normalized_timestamp: Mapped[str] = mapped_column(String(32), server_default="")
+    original_timestamp: Mapped[str] = mapped_column(String(100))
+    original_severity: Mapped[str | None] = mapped_column(String(30))
+    origin: Mapped[str] = mapped_column(String(16))
+    source_key: Mapped[str] = mapped_column(String(80))
+    raw_document: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
+    imported_at: Mapped[str | None] = mapped_column(String(32))
     agent_name: Mapped[str] = mapped_column(String(100))
     hostname: Mapped[str | None] = mapped_column(String(255))
     title: Mapped[str] = mapped_column(String(500))
@@ -64,3 +74,17 @@ class Investigation(Base):
             tzinfo=None
         )
     )
+
+
+class WazuhCheckpoint(Base):
+    __tablename__ = "wazuh_checkpoints"
+
+    source_key: Mapped[str] = mapped_column(String(80), primary_key=True)
+    query_identity: Mapped[str] = mapped_column(String(64))
+    revision: Mapped[int] = mapped_column(Integer, default=0)
+    completed_until: Mapped[str | None] = mapped_column(String(32))
+    window_start: Mapped[str | None] = mapped_column(String(32))
+    window_end: Mapped[str | None] = mapped_column(String(32))
+    cursor: Mapped[list | None] = mapped_column(JSON(none_as_null=True))
+    last_success_at: Mapped[str | None] = mapped_column(String(32))
+    newest_finding_at: Mapped[str | None] = mapped_column(String(32))

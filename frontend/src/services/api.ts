@@ -6,6 +6,9 @@ import type {
   HealthResponse,
   AIHealthResponse,
   ImportResponse,
+  AlertPage,
+  DashboardSummary,
+  TelemetryOrigin,
 } from '../types/security'
 
 async function request<T>(
@@ -33,6 +36,21 @@ export const api = {
 
   getAIHealth: () =>
     request<AIHealthResponse>('/health/ai'),
+
+  getDashboard: () => request<DashboardSummary>('/api/dashboard'),
+
+  getAlertAgents: () => request<string[]>('/api/alert-agents'),
+
+  getAlertPage: (
+    filters: Record<string, string>, cursor: number | null, signal: AbortSignal
+  ) => {
+    const params = new URLSearchParams()
+    for (const [key, value] of Object.entries(filters)) {
+      if (value) params.set(key, value)
+    }
+    if (cursor !== null) params.set('cursor', String(cursor))
+    return request<AlertPage>(`/api/alert-page?${params}`, { signal })
+  },
 
   getAlerts: (severity?: string, agentName?: string) => {
     const params = new URLSearchParams()
@@ -64,8 +82,12 @@ export const api = {
       `/api/alerts/${id}/investigations`
     ),
 
-  importAlerts: (documents: Record<string, unknown>[]) =>
-    request<ImportResponse>('/api/alerts/import', {
+  importAlerts: (
+    documents: Record<string, unknown>[], origin: TelemetryOrigin, sourceKey: string
+  ) =>
+    request<ImportResponse>(`/api/alerts/import?${new URLSearchParams({
+      origin, source_key: sourceKey,
+    })}`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

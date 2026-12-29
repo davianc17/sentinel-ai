@@ -131,7 +131,12 @@ export default function AlertInvestigation() {
     ['MITRE Tactic', alert.mitre_tactic],
     ['MITRE Technique', alert.mitre_technique],
     ['Status', alert.status],
-    ['Timestamp', new Date(alert.timestamp).toLocaleString()],
+    ['Telemetry origin', alert.origin],
+    ['Source key', alert.source_key],
+    ['Original timestamp', alert.original_timestamp],
+    ['Normalized timestamp (UTC)', alert.normalized_timestamp],
+    ['Original severity', alert.original_severity],
+    ['Imported', alert.imported_at ? new Date(alert.imported_at).toLocaleString() : 'Unknown'],
   ]
 
   return (
@@ -159,7 +164,7 @@ export default function AlertInvestigation() {
           </p>
         </div>
 
-        <button
+        {alert.origin === 'synthetic' ? <button
           onClick={() => void runAnalysis()}
           disabled={analyzing}
           className="flex items-center gap-2 rounded-lg bg-cyan-500 px-5 py-3 text-sm font-semibold text-slate-950 hover:bg-cyan-400"
@@ -171,7 +176,9 @@ export default function AlertInvestigation() {
           )}
 
           {analyzing ? 'Analyzing...' : 'Run AI Analysis'}
-        </button>
+        </button> : (
+          <p className="text-sm text-slate-400">New AI analysis is available for synthetic telemetry only.</p>
+        )}
       </div>
 
       {error && (
@@ -232,7 +239,7 @@ export default function AlertInvestigation() {
 
             {showRaw && (
               <pre className="mt-4 max-h-96 overflow-auto rounded-lg bg-[#080e19] p-4 text-xs text-slate-300">
-                {JSON.stringify(alert.raw_data, null, 2)}
+                {JSON.stringify(alert.raw_document ?? alert.raw_data, null, 2)}
               </pre>
             )}
           </section>

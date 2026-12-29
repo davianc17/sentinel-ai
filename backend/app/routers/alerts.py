@@ -1,11 +1,18 @@
+import json
+import logging
+import math
+from datetime import datetime, timezone
+
 import httpx
 from app.services.analyzer import analyze_alert
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import select
+from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import SQLAlchemyError
 from app.models import Investigation
-from app.schemas import InvestigationResponse
+from app.schemas import InvestigationResponse, TelemetryOrigin
+from app.routers.alert_queries import alert_list_query, alert_order
 
 from app.database import get_db
 from app.models import Alert
@@ -22,6 +29,54 @@ router = APIRouter(
     tags=["Alerts"]
 )
 
+logger = logging.getLogger(__name__)
+MAX_IMPORT_BYTES = 10 * 1024 * 1024
+MAX_IMPORT_DOCUMENTS = 500
+
+
+async def read_import_batch(request: Request) -> list:
+    advertised = request.headers.get("content-length")
+    if advertised is not None:
+        try:
+            size = int(advertised)
+        except ValueError:
+            raise HTTPException(400, "Invalid Content-Length") from None
+        if size < 0:
+            raise HTTPException(400, "Invalid Content-Length")
+        if size > MAX_IMPORT_BYTES:
+            raise HTTPException(413, "Import exceeds the request size limit")
+
+    media_type = request.headers.get("content-type", "").partition(";")[0].strip().lower()
+    if media_type != "application/json":
+        raise HTTPException(415, "Import requires application/json")
+
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > MAX_IMPORT_BYTES:
+            raise HTTPException(413, "Import exceeds the request size limit")
+        body.extend(chunk)
+
+    def reject_non_json(_):
+        raise ValueError("Non-JSON numeric constant")
+
+    def finite_float(value):
+        number = float(value)
+        if not math.isfinite(number):
+            raise ValueError("Number is outside the supported range")
+        return number
+
+    try:
+        documents = json.loads(
+            body, parse_constant=reject_non_json, parse_float=finite_float
+        )
+    except (ValueError, RecursionError):
+        raise HTTPException(422, "Import body must be a JSON array") from None
+    if not isinstance(documents, list) or not documents:
+        raise HTTPException(422, "Import body must be a nonempty JSON array")
+    if len(documents) > MAX_IMPORT_DOCUMENTS:
+        raise HTTPException(413, f"Import exceeds {MAX_IMPORT_DOCUMENTS} documents")
+    return documents
+
 
 @router.get("", response_model=list[AlertResponse])
 def get_alerts(
@@ -29,7 +84,7 @@ def get_alerts(
     agent_name: str | None = None,
     db: Session = Depends(get_db)
 ):
-    query = select(Alert)
+    query = alert_list_query
 
     if severity:
         query = query.where(
@@ -41,59 +96,66 @@ def get_alerts(
             Alert.agent_name == agent_name
         )
 
-    query = query.order_by(Alert.timestamp.desc())
+    query = query.order_by(*alert_order)
 
     return db.scalars(query).all()
 
 
-@router.post("/import", response_model=ImportResponse)
+@router.post(
+    "/import",
+    response_model=ImportResponse,
+    openapi_extra={"requestBody": {
+        "required": True,
+        "content": {"application/json": {"schema": {
+            "type": "array", "items": {"type": "object"},
+            "maxItems": MAX_IMPORT_DOCUMENTS,
+        }}},
+    }},
+)
 def import_alerts(
-    documents: list[dict],
-    db: Session = Depends(get_db)
+    documents: list = Depends(read_import_batch),
+    db: Session = Depends(get_db),
+    origin: TelemetryOrigin = "unknown",
+    source_key: str = Query("manual", pattern=r"^[a-z0-9][a-z0-9._-]{0,79}$"),
 ):
     imported = 0
     duplicates = 0
-    failed = 0
     errors = []
+    accepted = []
+    imported_at = datetime.now(timezone.utc).isoformat(
+        timespec="microseconds"
+    ).replace("+00:00", "Z")
 
-    for index, document in enumerate(documents):
+    for index, document in enumerate(documents, start=1):
         try:
-            normalized = normalize_alert(document)
+            if not isinstance(document, dict):
+                raise ValueError("Expected a JSON object")
+            accepted.append(normalize_alert(document))
+        except (ValueError, RecursionError):
+            errors.append(f"Document {index}: invalid alert fields")
 
-            existing = db.scalar(
-                select(Alert).where(
-                    Alert.event_id == normalized["event_id"]
-                )
+    try:
+        for normalized in accepted:
+            statement = insert(Alert).values(
+                **normalized, origin=origin, source_key=source_key,
+                imported_at=imported_at,
+            ).on_conflict_do_nothing(
+                index_elements=[Alert.origin, Alert.source_key, Alert.event_id]
             )
-
-            if existing:
+            if db.execute(statement).rowcount:
+                imported += 1
+            else:
                 duplicates += 1
-                continue
-
-            alert = Alert(**normalized)
-            db.add(alert)
-            db.commit()
-
-            imported += 1
-
-        except IntegrityError:
-            db.rollback()
-            failed += 1
-            errors.append(
-                f"Document {index + 1}: database constraint violation"
-            )
-
-        except Exception:
-            db.rollback()
-            failed += 1
-            errors.append(
-                f"Document {index + 1}: import failed"
-            )
+        db.commit()
+    except SQLAlchemyError as error:
+        db.rollback()
+        logger.error("Alert import storage failure (%s)", type(error).__name__)
+        raise HTTPException(503, "Unable to store alert batch") from None
 
     return {
         "imported": imported,
         "duplicates": duplicates,
-        "failed": failed,
+        "failed": len(errors),
         "errors": errors
     }
 
@@ -130,6 +192,12 @@ def run_analysis(
         raise HTTPException(
             status_code=404,
             detail="Alert not found"
+        )
+
+    if alert.origin != "synthetic":
+        raise HTTPException(
+            status_code=403,
+            detail="New AI analysis is available for synthetic telemetry only",
         )
 
     try:

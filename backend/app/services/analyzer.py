@@ -2,7 +2,9 @@
 import json
 import os
 import time
+from ipaddress import ip_address
 from pathlib import Path
+from urllib.parse import urlsplit
 from app.services.security_knowledge import get_security_context
 import httpx
 from dotenv import load_dotenv
@@ -19,6 +21,17 @@ OLLAMA_BASE_URL = os.getenv(
 )
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen3:8b")
 OLLAMA_TIMEOUT = float(os.getenv("OLLAMA_TIMEOUT", "180"))
+
+
+def validate_local_ollama_url() -> None:
+    url = urlsplit(OLLAMA_BASE_URL)
+    try:
+        is_loopback = ip_address(url.hostname or "").is_loopback
+    except ValueError:
+        is_loopback = False
+    if (url.scheme not in {"http", "https"} or not is_loopback
+            or url.username or url.password or url.query or url.fragment):
+        raise ValueError("Ollama URL must use a loopback IP address")
 
 
 SYSTEM_PROMPT = """
@@ -52,8 +65,11 @@ Rules:
 
 
 def analyze_alert(alert: Alert) -> AnalysisResponse:
+    if alert.origin != "synthetic":
+        raise ValueError("AI analysis requires synthetic telemetry")
     if AI_PROVIDER != "ollama":
         raise ValueError("Unsupported AI provider")
+    validate_local_ollama_url()
 
     evidence = {
         "timestamp": alert.timestamp,

@@ -1,20 +1,26 @@
 from contextlib import asynccontextmanager
+from pathlib import Path
 from fastapi import FastAPI
 from sqlalchemy import text
 from app.routers.alerts import router as alerts_router
-from app.database import Base, engine
-from app import models
+from app.database import engine
+from app.migrations import migrate
+from app.routers.alert_queries import router as alert_queries_router
 from app.routers.investigations import router as investigations_router
 import httpx
 from app.services.analyzer import (
     OLLAMA_BASE_URL,
     OLLAMA_MODEL,
     AI_PROVIDER,
+    validate_local_ollama_url,
 )
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    Base.metadata.create_all(bind=engine)
+    database_path = engine.url.database
+    if database_path and database_path != ":memory:":
+        Path(database_path).parent.mkdir(parents=True, exist_ok=True)
+    migrate(engine)
     yield
 
 
@@ -26,6 +32,7 @@ app = FastAPI(
 )
 app.include_router(alerts_router)
 app.include_router(investigations_router)
+app.include_router(alert_queries_router)
 
 
 @app.get("/")
@@ -62,6 +69,7 @@ def ai_health():
         return result
 
     try:
+        validate_local_ollama_url()
         with httpx.Client(
             timeout=5,
             trust_env=False
