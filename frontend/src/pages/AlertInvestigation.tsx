@@ -24,9 +24,14 @@ import { downloadIncidentReport } from '../utils/report'
 
 export default function AlertInvestigation() {
   const { id } = useParams()
-  const alertId = Number(id)
+  const alertId = id && /^\d+$/.test(id) ? Number(id) : NaN
+  const isValidAlertId = Number.isSafeInteger(alertId) && alertId > 0
   const [searchParams] = useSearchParams()
-  const requestedInvestigation = Number(searchParams.get('investigation'))
+  const requestedParam = searchParams.get('investigation')
+  const requestedInvestigation =
+    requestedParam && /^\d+$/.test(requestedParam)
+      ? Number(requestedParam)
+      : NaN
   const [alert, setAlert] = useState<AlertDetail | null>(null)
   const [history, setHistory] = useState<Investigation[]>([])
   const [selected, setSelected] = useState<Investigation | null>(null)
@@ -47,6 +52,12 @@ export default function AlertInvestigation() {
       setAlert(null)
       setHistory([])
       setSelected(null)
+
+      if (!isValidAlertId) {
+        setError('Invalid alert ID.')
+        setLoading(false)
+        return
+      }
 
       try {
         const [detail, investigations] = await Promise.all([
@@ -83,7 +94,7 @@ export default function AlertInvestigation() {
     return () => {
       active = false
     }
-  }, [alertId, requestedInvestigation])
+  }, [alertId, isValidAlertId, requestedInvestigation])
 
   async function runAnalysis() {
     setAnalyzing(true)

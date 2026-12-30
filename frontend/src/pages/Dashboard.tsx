@@ -19,7 +19,7 @@ import {
 } from 'recharts'
 import { Link } from 'react-router-dom'
 import { api } from '../services/api'
-import type { DashboardSummary } from '../types/security'
+import type { AIHealthResponse, DashboardSummary } from '../types/security'
 
 const severityColors: Record<string, string> = {
   critical: '#dc2626',
@@ -33,23 +33,40 @@ const severityColors: Record<string, string> = {
 export default function Dashboard() {
   const [summary, setSummary] = useState<DashboardSummary | null>(null)
   const [healthy, setHealthy] = useState(false)
+  const [aiHealth, setAIHealth] = useState<AIHealthResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
   async function loadDashboard() {
 
     try {
-      const [data, health] = await Promise.all([
+      const [dashboardResult, healthResult, aiResult] = await Promise.allSettled([
         api.getDashboard(),
         api.getHealth(),
+        api.getAIHealth(),
       ])
 
-      setError('')
-      setSummary(data)
-      setHealthy(health.status === 'healthy')
+      if (dashboardResult.status === 'fulfilled') {
+        setSummary(dashboardResult.value)
+        setError('')
+      } else {
+        setError(
+          dashboardResult.reason instanceof Error
+            ? dashboardResult.reason.message
+            : 'Failed to load dashboard'
+        )
+      }
+
+      setHealthy(
+        healthResult.status === 'fulfilled' &&
+        healthResult.value.status === 'healthy'
+      )
+
+      setAIHealth(aiResult.status === 'fulfilled' ? aiResult.value : null)
 
     } catch (err) {
       setHealthy(false)
+      setAIHealth(null)
       setError(
         err instanceof Error
           ? err.message
@@ -173,7 +190,7 @@ export default function Dashboard() {
             </div>
 
             <div className="mt-4 text-4xl font-bold text-white">
-              {loading ? 'â€”' : metric.value}
+              {loading ? '—' : metric.value}
             </div>
 
             <p className="mt-2 text-xs text-slate-500">
@@ -262,17 +279,29 @@ export default function Dashboard() {
 
             <div className="flex justify-between">
               <span className="text-slate-400">AI Provider</span>
-              <span className="text-cyan-400">Ollama</span>
+              <span className={aiHealth ? 'capitalize text-cyan-400' : 'text-slate-500'}>
+                {loading ? 'Checking...' : aiHealth?.provider || 'Unavailable'}
+              </span>
             </div>
 
             <div className="flex justify-between">
               <span className="text-slate-400">AI Model</span>
-              <span>Qwen3 8B</span>
+              <span className={aiHealth?.model ? 'font-mono text-slate-200' : 'text-slate-500'}>
+                {loading ? 'Checking...' : aiHealth?.model || 'Unavailable'}
+              </span>
             </div>
 
             <div className="flex justify-between">
-              <span className="text-slate-400">Inference</span>
-              <span>Local</span>
+              <span className="text-slate-400">AI Status</span>
+              <span className={
+                aiHealth?.status === 'ready'
+                  ? 'capitalize text-emerald-400'
+                  : 'capitalize text-slate-500'
+              }>
+                {loading
+                  ? 'Checking...'
+                  : aiHealth?.status.replaceAll('_', ' ') || 'Unavailable'}
+              </span>
             </div>
           </div>
 

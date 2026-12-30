@@ -41,4 +41,5 @@ jobs:
       - run: npm run lint
       - run: npx --no-install tsc --noEmit --incremental false -p tsconfig.app.json
       - run: npx --no-install tsc --noEmit --incremental false -p tsconfig.node.json
+      - run: npm test
       - run: npm run build

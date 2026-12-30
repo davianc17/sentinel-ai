@@ -1,4 +1,3 @@
-
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
@@ -8,84 +7,77 @@ import {
   Search,
 } from 'lucide-react'
 import { api } from '../services/api'
-import type {
-  Alert,
-  Investigation,
-} from '../types/security'
+import type { InvestigationPage } from '../types/security'
 import SeverityBadge from '../components/alerts/SeverityBadge'
 
 export default function Investigations() {
-  const [investigations, setInvestigations] =
-    useState<Investigation[]>([])
-  const [alerts, setAlerts] = useState<Alert[]>([])
+  const [page, setPage] = useState<InvestigationPage | null>(null)
+  const [cursors, setCursors] = useState<number[]>([])
   const [search, setSearch] = useState('')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
+  const cursor = cursors.at(-1) ?? null
+
   useEffect(() => {
-    Promise.all([
-      api.getAllInvestigations(),
-      api.getAlerts(),
-    ])
-      .then(([history, findings]) => {
-        setInvestigations(history)
-        setAlerts(findings)
-      })
-      .catch(err => {
-        setError(
-          err instanceof Error
-            ? err.message
-            : 'Failed to load investigations'
-        )
-      })
-      .finally(() => setLoading(false))
-  }, [])
+    const controller = new AbortController()
+    const timer = window.setTimeout(async () => {
+      try {
+        const result = await api.getInvestigationsPage(search, cursor, controller.signal)
+        if (!controller.signal.aborted) {
+          setPage(result)
+          setError('')
+        }
+      } catch (err) {
+        if (!controller.signal.aborted) {
+          setError(
+            err instanceof Error
+              ? err.message
+              : 'Failed to load investigations'
+          )
+        }
+      } finally {
+        if (!controller.signal.aborted) setLoading(false)
+      }
+    }, search ? 200 : 0)
 
-  const alertMap = new Map(
-    alerts.map(alert => [alert.id, alert])
-  )
+    return () => {
+      window.clearTimeout(timer)
+      controller.abort()
+    }
+  }, [search, cursor])
 
-  const averageDuration = investigations.length
-    ? investigations.reduce(
-        (sum, item) => sum + item.duration_seconds,
-        0
-      ) / investigations.length
-    : 0
+  function resetPage() {
+    setLoading(true)
+    setPage(null)
+    setError('')
+    setCursors([])
+  }
 
-  const uniqueAlerts = new Set(
-    investigations.map(item => item.alert_id)
-  ).size
+  function goToPage(next: number[]) {
+    setLoading(true)
+    setPage(null)
+    setError('')
+    setCursors(next)
+  }
 
-  const filtered = investigations.filter(item => {
-    const alert = alertMap.get(item.alert_id)
-
-    return [
-      item.id,
-      item.model,
-      item.analysis.assessment,
-      item.analysis.risk_level,
-      alert?.title,
-      alert?.agent_name,
-    ]
-      .join(' ')
-      .toLowerCase()
-      .includes(search.toLowerCase())
-  })
+  const items = page?.items ?? []
+  const next = page?.next_cursor ?? null
 
   const metrics = [
     {
       label: 'Total Investigations',
-      value: investigations.length,
+      value: page?.total_investigations ?? 0,
       icon: BrainCircuit,
     },
     {
       label: 'Unique Alerts Investigated',
-      value: uniqueAlerts,
+      value: page?.unique_alerts ?? 0,
       icon: Search,
     },
     {
       label: 'Average Analysis Time',
-      value: `${averageDuration.toFixed(2)}s`,
+      value: `${(page?.average_duration_seconds ?? 0).toFixed(2)}s`,
       icon: Clock,
     },
   ]
@@ -145,7 +137,11 @@ export default function Investigations() {
 
             <input
               value={search}
-              onChange={e => setSearch(e.target.value)}
+              maxLength={200}
+              onChange={e => {
+                setSearch(e.target.value)
+                resetPage()
+              }}
               placeholder="Search investigations, assets, assessments..."
               aria-label="Search investigations"
               className="w-full rounded-lg border border-slate-700 bg-[#080e19] py-2.5 pl-10 pr-4 text-sm outline-none focus:border-cyan-500"
@@ -168,68 +164,64 @@ export default function Investigations() {
             </thead>
 
             <tbody>
-              {filtered.map(item => {
-                const alert = alertMap.get(item.alert_id)
+              {items.map(item => (
+                <tr
+                  key={item.id}
+                  className="border-t border-slate-800 hover:bg-slate-800/30"
+                >
+                  <td className="px-5 py-4">
+                    <p className="font-mono text-cyan-400">
+                      #{String(item.id).padStart(3, '0')}
+                    </p>
 
-                return (
-                  <tr
-                    key={item.id}
-                    className="border-t border-slate-800 hover:bg-slate-800/30"
-                  >
-                    <td className="px-5 py-4">
-                      <p className="font-mono text-cyan-400">
-                        #{String(item.id).padStart(3, '0')}
-                      </p>
+                    <p className="mt-1 text-xs text-slate-500">
+                      {item.model}
+                    </p>
+                  </td>
 
-                      <p className="mt-1 text-xs text-slate-500">
-                        {item.model}
-                      </p>
-                    </td>
+                  <td className="px-5 py-4">
+                    <p className="font-medium text-slate-200">
+                      {item.alert_title || `Alert #${item.alert_id}`}
+                    </p>
 
-                    <td className="px-5 py-4">
-                      <p className="font-medium text-slate-200">
-                        {alert?.title || `Alert #${item.alert_id}`}
-                      </p>
+                    <p className="mt-1 text-xs text-slate-500">
+                      {item.agent_name || 'Unknown asset'}
+                    </p>
+                  </td>
 
-                      <p className="mt-1 text-xs text-slate-500">
-                        {alert?.agent_name || 'Unknown asset'}
-                      </p>
-                    </td>
+                  <td className="px-5 py-4">
+                    <SeverityBadge
+                      severity={item.risk_level || 'unknown'}
+                    />
+                  </td>
 
-                    <td className="px-5 py-4">
-                      <SeverityBadge
-                        severity={item.analysis.risk_level}
-                      />
-                    </td>
+                  <td className="px-5 py-4 capitalize text-slate-300">
+                    {item.assessment.replaceAll('_', ' ') || 'Unknown'}
+                  </td>
 
-                    <td className="px-5 py-4 capitalize text-slate-300">
-                      {item.analysis.assessment.replaceAll('_', ' ')}
-                    </td>
+                  <td className="px-5 py-4 text-slate-400">
+                    {item.duration_seconds}s
+                  </td>
 
-                    <td className="px-5 py-4 text-slate-400">
-                      {item.duration_seconds}s
-                    </td>
+                  <td className="whitespace-nowrap px-5 py-4 text-xs text-slate-400">
+                    {new Date(
+                      item.created_at.endsWith('Z')
+                        ? item.created_at
+                        : item.created_at + 'Z'
+                    ).toLocaleString()}
+                  </td>
 
-                    <td className="whitespace-nowrap px-5 py-4 text-xs text-slate-400">
-                      {new Date(
-                        item.created_at.endsWith('Z')
-                          ? item.created_at
-                          : item.created_at + 'Z'
-                      ).toLocaleString()}
-                    </td>
-
-                    <td className="px-5 py-4">
-                      <Link
-                        to={`/alerts/${item.alert_id}?investigation=${item.id}`}
-                        className="flex items-center gap-1 text-cyan-400 hover:text-cyan-300"
-                      >
-                        Review
-                        <ChevronRight size={15} />
-                      </Link>
-                    </td>
-                  </tr>
-                )
-              })}
+                  <td className="px-5 py-4">
+                    <Link
+                      to={`/alerts/${item.alert_id}?investigation=${item.id}`}
+                      className="flex items-center gap-1 text-cyan-400 hover:text-cyan-300"
+                    >
+                      Review
+                      <ChevronRight size={15} />
+                    </Link>
+                  </td>
+                </tr>
+              ))}
             </tbody>
           </table>
         </div>
@@ -240,14 +232,34 @@ export default function Investigations() {
           </p>
         )}
 
-        {!loading && filtered.length === 0 && (
+        {!loading && !error && items.length === 0 && (
           <p className="p-10 text-center text-sm text-slate-500">
             No matching investigations.
           </p>
         )}
 
-        <div className="border-t border-slate-800 px-5 py-4 text-xs text-slate-500">
-          Showing {filtered.length} of {investigations.length} investigations
+        <div className="flex items-center justify-between border-t border-slate-800 px-5 py-4 text-xs text-slate-400">
+          <span>
+            Page {cursors.length + 1} · {items.length} shown of {page?.total_investigations ?? 0} total
+          </span>
+          <div className="flex gap-4 text-cyan-400">
+            <button
+              type="button"
+              disabled={loading || !cursors.length}
+              className="disabled:text-slate-600"
+              onClick={() => goToPage(cursors.slice(0, -1))}
+            >
+              Previous
+            </button>
+            <button
+              type="button"
+              disabled={loading || next === null}
+              className="disabled:text-slate-600"
+              onClick={() => { if (next !== null) goToPage([...cursors, next]) }}
+            >
+              Next
+            </button>
+          </div>
         </div>
       </section>
     </div>

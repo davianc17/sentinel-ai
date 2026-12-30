@@ -7,7 +7,9 @@ import type {
   AIHealthResponse,
   ImportResponse,
   AlertPage,
+  AssetsResponse,
   DashboardSummary,
+  InvestigationPage,
   TelemetryOrigin,
 } from '../types/security'
 
@@ -38,6 +40,23 @@ export const api = {
     request<AIHealthResponse>('/health/ai'),
 
   getDashboard: () => request<DashboardSummary>('/api/dashboard'),
+
+  getAssets: () => request<AssetsResponse>('/api/assets'),
+
+  getInvestigationsPage: (
+    search: string,
+    cursor: number | null,
+    signal: AbortSignal
+  ) => {
+    const params = new URLSearchParams()
+    if (search.trim()) params.set('search', search.trim())
+    if (cursor !== null) params.set('cursor', String(cursor))
+    const query = params.toString()
+    return request<InvestigationPage>(
+      `/api/investigations-page${query ? `?${query}` : ''}`,
+      { signal }
+    )
+  },
 
   getAlertAgents: () => request<string[]>('/api/alert-agents'),
 

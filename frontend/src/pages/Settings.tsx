@@ -311,7 +311,7 @@ export default function Settings() {
                   key={`${file.name}-${index}`}
                   className="text-xs text-slate-400"
                 >
-                  {file.name} Â·
+                  {file.name} ·
                   {' '}{(file.size / 1024).toFixed(1)} KB
                 </p>
               ))}

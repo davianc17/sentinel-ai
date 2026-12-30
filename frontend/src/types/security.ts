@@ -116,3 +116,43 @@ export interface AIHealthResponse {
   status: string
   model_available: boolean
 }
+
+export interface AssetSummary {
+  name: string
+  hostname: string | null
+  platform: 'Windows' | 'Linux' | 'Mixed evidence' | 'Unknown'
+  total: number
+  high: number
+  latest_alert_id: number
+  latest_title: string
+  latest_timestamp: string
+  latest_normalized_timestamp: string
+}
+
+export interface AssetsResponse {
+  items: AssetSummary[]
+  total_assets: number
+  total_findings: number
+  assets_with_high_risk: number
+}
+
+export interface InvestigationSummary {
+  id: number
+  alert_id: number
+  provider: string
+  model: string
+  duration_seconds: number
+  created_at: string
+  risk_level: string
+  assessment: string
+  alert_title: string | null
+  agent_name: string | null
+}
+
+export interface InvestigationPage {
+  items: InvestigationSummary[]
+  next_cursor: number | null
+  total_investigations: number
+  unique_alerts: number
+  average_duration_seconds: number
+}
