@@ -1,25 +1,23 @@
 import asyncio
 import json
-import os
 import time
 from datetime import datetime, timezone
 from ipaddress import ip_address
-from pathlib import Path
 from urllib.parse import urlsplit
 
 import httpx
-from dotenv import load_dotenv
 
+from app.config import load_settings
 from app.models import Alert
 from app.schemas import AnalysisResponse, EvidenceItem, StructuredAlertAnalysis
 
 
-load_dotenv(Path(__file__).resolve().parents[2] / ".env")
+_settings = load_settings()
 
-AI_PROVIDER = os.getenv("AI_PROVIDER", "ollama")
-OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434")
-OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen3:8b")
-OLLAMA_TIMEOUT = os.getenv("OLLAMA_TIMEOUT", "180")
+AI_PROVIDER = _settings.ai_provider
+OLLAMA_BASE_URL = _settings.ollama_base_url
+OLLAMA_MODEL = _settings.ollama_model
+OLLAMA_TIMEOUT = _settings.ollama_timeout
 PROMPT_VERSION = "2"
 EVIDENCE_PROJECTION_VERSION = "1"
 MAX_EVIDENCE_BYTES = 8 * 1024

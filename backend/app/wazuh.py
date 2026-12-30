@@ -2,20 +2,25 @@
 
 import argparse
 import json
+import logging
 import os
 from pathlib import Path
 
 from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.config import configure_logging, load_settings
 from app.database import DATA_DIR, engine
 from app.migrations import migrate
 from app.services.wazuh_config import WazuhConfig
 from app.services.wazuh_ingestion import poll, source_status
 from app.services.wazuh_transport import WazuhError, WazuhSearch
 
+logger = logging.getLogger(__name__)
+
 
 def main() -> None:
+    configure_logging(load_settings().log_level)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("poll", "status"))
     parser.add_argument("--config", required=True, type=Path)
@@ -43,6 +48,11 @@ def main() -> None:
                 DATA_DIR.mkdir(parents=True, exist_ok=True)
                 migrate(engine)
                 result = poll(engine, search)
+                logger.info(
+                    "Wazuh poll finished (source=%s pages=%s imported=%s duplicates=%s completed=%s)",
+                    config.source_key, result["pages"], result["imported"],
+                    result["duplicates"], result["window_completed"],
+                )
         else:
             DATA_DIR.mkdir(parents=True, exist_ok=True)
             migrate(engine)
