@@ -9,7 +9,7 @@ from app.models import Alert, WazuhCheckpoint
 from app.services.normalizer import get_nested, normalize_severity, normalize_timestamp
 
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 4
 
 
 def migrate(engine: Engine) -> None:
@@ -70,6 +70,30 @@ def migrate(engine: Engine) -> None:
                     raise RuntimeError("Database contains invalid foreign-key references")
             elif version == 1:
                 WazuhCheckpoint.__table__.create(connection)
+                columns = {row[1] for row in connection.exec_driver_sql("PRAGMA table_info(alerts)")}
+                if "disposition" not in columns:
+                    connection.exec_driver_sql("ALTER TABLE alerts ADD COLUMN disposition VARCHAR(30)")
+                if "analyst_notes" not in columns:
+                    connection.exec_driver_sql("ALTER TABLE alerts ADD COLUMN analyst_notes TEXT")
+            elif version == 2:
+                columns = {row[1] for row in connection.exec_driver_sql("PRAGMA table_info(alerts)")}
+                if "disposition" not in columns:
+                    connection.exec_driver_sql("ALTER TABLE alerts ADD COLUMN disposition VARCHAR(30)")
+                if "analyst_notes" not in columns:
+                    connection.exec_driver_sql("ALTER TABLE alerts ADD COLUMN analyst_notes TEXT")
+            if version < 4:
+                columns = {row[1] for row in connection.exec_driver_sql("PRAGMA table_info(investigations)")}
+                for column, definition in (
+                    ("evidence_snapshot", "JSON"),
+                    ("assessment_schema_version", "VARCHAR(30)"),
+                    ("prompt_version", "VARCHAR(30)"),
+                    ("evidence_projection_version", "VARCHAR(30)"),
+                    ("analysis_timestamp", "VARCHAR(32)"),
+                ):
+                    if column not in columns:
+                        connection.exec_driver_sql(
+                            f"ALTER TABLE investigations ADD COLUMN {column} {definition}"
+                        )
 
             if version < SCHEMA_VERSION:
                 connection.exec_driver_sql(f"PRAGMA user_version = {SCHEMA_VERSION}")

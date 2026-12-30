@@ -1,7 +1,7 @@
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 
 TelemetryOrigin = Literal["synthetic", "operational", "unknown"]
@@ -32,6 +32,8 @@ class AlertResponse(BaseModel):
     mitre_tactic: str | None
     mitre_technique: str | None
     status: str
+    disposition: str | None
+    analyst_notes: str | None
 
 
 class AlertDetail(AlertResponse):
@@ -42,6 +44,11 @@ class AlertDetail(AlertResponse):
 class AlertPage(BaseModel):
     items: list[AlertResponse]
     next_cursor: int | None
+
+
+class AlertReviewUpdate(BaseModel):
+    disposition: Literal["benign", "suspicious", "confirmed", "inconclusive", "unreviewed"]
+    analyst_notes: str = Field(default="", max_length=10_000)
 
 
 class DashboardSummary(BaseModel):
@@ -77,12 +84,50 @@ class AlertAnalysis(BaseModel):
     uncertainties: list[str]
 
 
+EvidenceId = Annotated[str, StringConstraints(pattern=r"^e[0-9]{2}$")]
+AnalysisText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+
+
+class EvidenceItem(BaseModel):
+    evidence_id: EvidenceId
+    field: str = Field(min_length=1, max_length=120)
+    value: str = Field(max_length=1000)
+    truncated: bool
+
+
+class EvidenceClaim(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    text: AnalysisText
+    evidence_ids: list[EvidenceId] = Field(min_length=1, max_length=12)
+
+
+class StructuredAlertAnalysis(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    schema_version: Literal["2"]
+    risk_level: Literal["low", "medium", "high", "critical"]
+    assessment: Literal["likely_benign", "suspicious", "likely_malicious", "inconclusive"]
+    observed_facts: list[EvidenceId] = Field(max_length=12)
+    inferred_conclusions: list[EvidenceClaim] = Field(max_length=8)
+    hypotheses: list[EvidenceClaim] = Field(max_length=8)
+    investigation_steps: list[AnalysisText] = Field(max_length=8)
+    recommended_actions: list[AnalysisText] = Field(max_length=8)
+    uncertainties: list[AnalysisText] = Field(max_length=8)
+    insufficient_evidence: bool
+
+
 class AnalysisResponse(BaseModel):
     alert_id: int
     provider: str
     model: str
     duration_seconds: float
-    analysis: AlertAnalysis
+    analysis: AlertAnalysis | StructuredAlertAnalysis
+    evidence_snapshot: list[EvidenceItem] | None = None
+    assessment_schema_version: str | None = None
+    prompt_version: str | None = None
+    evidence_projection_version: str | None = None
+    analysis_timestamp: datetime | None = None
 
 
 

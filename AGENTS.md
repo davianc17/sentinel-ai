@@ -78,7 +78,7 @@ Last known infrastructure:
 - DC-01: Windows Server 2025 domain controller
 - WS-01: Windows 11 domain workstation
 - UB-01: Ubuntu Server
-- Active Directory domain: corp.sentinel.test
+- Isolated Active Directory test domain
 - Departmental organizational units and security groups
 - Workstation security baseline Group Policy
 - Self-hosted Wazuh 5.0.0 all-in-one documented on SIEM-01
@@ -252,7 +252,7 @@ security analysis or usability.
 - Validate against mocked responses and sanitized exports. Obtain separate
   approval for live checks. Lab infrastructure remains developer-managed.
 
-### Milestone 4: SOC Investigation and AI Quality
+### Milestone 4: SOC Investigation and AI Quality (4B/4C Verified Offline)
 
 - Add analyst disposition and notes. Validate a narrow correlation workflow
   such as a same-account authentication timeline before expanding case scope.
@@ -315,8 +315,7 @@ Never claim a test passed unless it was actually run.
 ## Progress Tracking
 
 This file is canonical for project instructions, architectural decisions,
-verified progress, and the roadmap. The Claude Code and Gemini CLI entry
-files import it.
+verified progress, and the roadmap. The Gemini CLI entry file imports it.
 
 At the start of a session, read [docs/handoff.md](docs/handoff.md) and
 compare its snapshot with the current Git status. Update the handoff after
@@ -424,7 +423,7 @@ new results, corrections, or a revised methodology.
   The alert cursor orders records deterministically but does not represent
   a fixed snapshot during imports.
 - The local application still lacks authentication and production deployment
-  configuration. AI evidence grounding and model evaluation remain future work.
+  configuration. Semantic AI evaluation with a real local model remains open.
 - The Milestone 3 offline connector is verified with mocks. Continue using
   manual exports until the SIEM-01 route, TLS identity, findings scope,
   mappings, and permissions are confirmed. Live checks require separate approval.
@@ -534,3 +533,44 @@ made during this review.
 - Resume from [docs/handoff.md](docs/handoff.md). Keep the existing worktree
   intact and obtain separate approval before any live connector validation,
   commit, or push.
+
+### December 29, 2026 — Milestone 4 initial review slice
+
+- Added validated analyst disposition and notes to alert review. Reviews are
+  persisted transactionally, mark alerts reviewed, and remain separate from
+  AI-generated assessments. Notes are limited to 10,000 characters and
+  dispositions use an explicit allowlist.
+- Added SQLite schema v3 migration coverage that is idempotent when review
+  columns already exist. Existing alerts and investigations remain preserved.
+- The review UI passed backend regression, lint, and a production build.
+
+### December 29, 2026 — Milestone 4B/4C offline verification
+
+- Assessment schema 2 stores the exact bounded evidence snapshot and model,
+  prompt, projection, timestamp, and duration metadata in one investigation
+  row. SQLite v4 adds nullable metadata and preserves legacy history.
+- Observations select evidence IDs and display the saved source values.
+  Inferences and hypotheses cite snapshot IDs and remain advisory. The
+  server enforces schema, reference integrity, and uncertainty consistency
+  before persistence. Semantic support for cited reasoning requires review.
+- Mocked evaluation covers seven synthetic findings and negative responses,
+  including fabricated citations, malformed output, provider errors, and
+  timeout handling. Model reasoning quality and injection resistance require
+  real-model evaluation. See [architecture](docs/architecture.md) and
+  [benchmarks](docs/benchmarks.md).
+- Verified 34 backend tests, all four normalization fixtures, `pip check`,
+  frontend lint, both TypeScript checks, and the production build. Correlation
+  remains deferred. Live Wazuh and real-model evaluation remain pending.
+
+### December 29, 2026 — Milestone 4B/4C publication closeout
+
+- The README documents the verified local workflows, the mocked Wazuh and
+  AI paths, and the remaining deployment and real-model checks. The handoff
+  records the published scope and verification commands.
+- The Gemini CLI entry point continues to import these instructions.
+- Final local verification passed all 34 backend tests, four normalization
+  fixtures, `pip check`, frontend lint, both TypeScript checks, and the
+  production build.
+- Keep correlation deferred. Use a separately approved synthetic real-model
+  evaluation to measure model behavior, and obtain separate approval for live
+  indexer verification. Historical benchmarks remain in the benchmark record.

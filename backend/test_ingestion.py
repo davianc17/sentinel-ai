@@ -253,6 +253,31 @@ class APITests(IsolatedDatabase):
             self.assertEqual(self.client.post(f"/api/alerts/{alert['id']}/analyze").status_code, 403)
         self.analyzer.assert_not_called()
 
+    def test_analyst_review_persists_disposition_and_notes(self):
+        self.submit([fixture("review-me")], origin="synthetic")
+        alert_id = self.client.get("/api/alerts").json()[0]["id"]
+        response = self.client.patch(
+            f"/api/alerts/{alert_id}/review",
+            json={"disposition": "benign", "analyst_notes": "Approved maintenance activity."},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["status"], "reviewed")
+        self.assertEqual(response.json()["disposition"], "benign")
+        self.assertEqual(response.json()["analyst_notes"], "Approved maintenance activity.")
+        self.assertEqual(self.client.get(f"/api/alerts/{alert_id}").json()["disposition"], "benign")
+
+    def test_analyst_review_validates_disposition_and_note_length(self):
+        self.submit([fixture("review-validation")], origin="synthetic")
+        alert_id = self.client.get("/api/alerts").json()[0]["id"]
+        self.assertEqual(self.client.patch(
+            f"/api/alerts/{alert_id}/review",
+            json={"disposition": "malicious", "analyst_notes": ""},
+        ).status_code, 422)
+        self.assertEqual(self.client.patch(
+            f"/api/alerts/{alert_id}/review",
+            json={"disposition": "suspicious", "analyst_notes": "x" * 10001},
+        ).status_code, 422)
+
     def test_external_ollama_configuration_is_rejected(self):
         with patch("app.services.analyzer.OLLAMA_BASE_URL", "https://192.0.2.10"):
             with self.assertRaisesRegex(ValueError, "loopback"):

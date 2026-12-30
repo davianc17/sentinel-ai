@@ -29,10 +29,69 @@ The application transforms exported Wazuh security findings into structured aler
 5. Sentinel reads a bounded JSON batch, validates the supported Wazuh export shape, and normalizes timestamps and severity.
 6. Structured alerts are stored in SQLite.
 7. An analyst requests an AI-assisted investigation for a synthetic finding.
-8. The backend combines event evidence with security reference knowledge.
+8. The backend projects allowlisted alert fields into a bounded evidence snapshot.
 9. Ollama generates a structured assessment locally.
 10. Investigation results are validated and stored.
 11. The analyst reviews the assessment and optionally exports an incident report.
+
+## Evidence-linked AI assessments
+
+Assessment schema 2 gives each projected field a deterministic ID scoped to
+the alert and interpreted against the snapshot for that investigation.
+The prompt uses up to 12 normalized text fields, capped per field and at
+8 KiB of serialized evidence in total. Truncation is recorded on each
+excerpt. Raw records, analyst notes, and analyst disposition stay outside
+the projection.
+
+The model selects IDs for observed source values. The UI and report resolve
+those selections to the stored values. This makes observed values directly
+checkable and removes the model's ability to rewrite them in that section.
+Inferences and hypotheses each cite at least one evidence ID. The server checks
+that every cited ID exists in that run's snapshot and that IDs within a claim
+are unique. Semantic support for an inference still requires analyst review.
+Scarce evidence requires an inconclusive assessment with explicit uncertainty.
+Recommendations are advisory text.
+
+The backend sends a schema in the Ollama generation request and independently
+validates the returned assessment. The HTTP transfer has a deadline and a
+128 KiB streamed response limit. The assessment inside that response is
+limited to 40 KiB, with field and collection limits in the schema. Invalid
+outputs, provider errors, and timeouts return generic errors before any
+investigation write. The application restricts generation to synthetic alerts
+and a literal loopback address, blocks cloud model tags, and disables
+redirects and environment proxies. The service at that address must itself
+be trusted to run inference locally. [Ollama generation API](https://docs.ollama.com/api/generate)
+
+SQLite schema 4 adds nullable investigation metadata. Successful runs store
+the exact ordered evidence items sent in the prompt, the configured model
+identifier, schema, prompt and projection versions, UTC analysis timestamp,
+and duration in the same investigation row. Historical JSON retains its
+legacy shape. New version metadata and snapshots are available for new runs.
+A configured model tag identifies the requested model and can point to
+different weights over time.
+
+### Offline evaluation
+
+From `backend`, run `python -B -m unittest test_ai_evaluation test_ai_investigations -v`.
+The suite exercises the analyzer through HTTPX MockTransport and the API
+through temporary SQLite databases. Fixtures cover Windows and SSH failures,
+file integrity monitoring, suspicious PowerShell, benign policy inventory,
+ambiguous evidence, and instructions embedded in telemetry.
+
+| Dimension | Offline verification |
+|---|---|
+| Schema compliance | Accepts well-formed versioned assessments and rejects malformed or incomplete responses. |
+| Evidence references | Rejects fabricated and duplicate IDs before persistence. |
+| Factual consistency | Displays the stored source value for every observation. Rejects a free-text observation even when it cites a real ID. |
+| Semantic reasoning | Demonstrates that a supported ID can accompany a semantically unsupported inference. Real evaluation requires analyst scoring against known evidence. |
+| Prompt injection | Checks that embedded instructions stay in the evidence payload and that the request exposes no tools. Real resistance requires evaluation with actual model responses. |
+| Operational reliability | Checks response bounds, deadline, provider failure mapping, legacy reads, and absence of persisted failures. Latency of real inference remains unmeasured. |
+
+For future model evaluation, record the model tag and resolved model revision
+where available, hardware, run count, and warmup conditions. Use the synthetic
+fixtures with an analyst rubric for support, uncertainty, and instruction
+following. Record rejected responses separately from unsupported claims in
+accepted responses.
 
 ## Manual Ingestion and Storage
 

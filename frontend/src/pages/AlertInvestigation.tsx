@@ -34,6 +34,9 @@ export default function AlertInvestigation() {
   const [analyzing, setAnalyzing] = useState(false)
   const [showRaw, setShowRaw] = useState(false)
   const [error, setError] = useState('')
+  const [disposition, setDisposition] = useState('unreviewed')
+  const [notes, setNotes] = useState('')
+  const [savingReview, setSavingReview] = useState(false)
 
   useEffect(() => {
     let active = true
@@ -54,6 +57,8 @@ export default function AlertInvestigation() {
         if (!active) return
 
         setAlert(detail)
+        setDisposition(detail.disposition || 'unreviewed')
+        setNotes(detail.analyst_notes || '')
         setHistory(investigations)
         setSelected(
             investigations.find(
@@ -97,6 +102,22 @@ export default function AlertInvestigation() {
       )
     } finally {
       setAnalyzing(false)
+    }
+  }
+
+  async function saveReview() {
+    setSavingReview(true)
+    setError('')
+    try {
+      const updated = await api.updateReview(alertId, {
+        disposition,
+        analyst_notes: notes,
+      })
+      setAlert(previous => previous ? { ...previous, ...updated } : previous)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to save analyst review')
+    } finally {
+      setSavingReview(false)
     }
   }
 
@@ -218,6 +239,27 @@ export default function AlertInvestigation() {
                 </div>
               ))}
             </dl>
+          </section>
+
+          <section className="rounded-xl border border-slate-800 bg-[#0d1524] p-5">
+            <h3 className="font-semibold text-white">Analyst Review</h3>
+            <label className="mt-4 block text-xs text-slate-500">
+              Disposition
+              <select value={disposition} onChange={event => setDisposition(event.target.value)} className="mt-2 w-full rounded-lg border border-slate-700 bg-[#080e19] px-3 py-2 text-sm text-slate-200">
+                <option value="unreviewed">Unreviewed</option>
+                <option value="benign">Benign</option>
+                <option value="suspicious">Suspicious</option>
+                <option value="confirmed">Confirmed</option>
+                <option value="inconclusive">Inconclusive</option>
+              </select>
+            </label>
+            <label className="mt-4 block text-xs text-slate-500">
+              Analyst notes
+              <textarea value={notes} maxLength={10000} onChange={event => setNotes(event.target.value)} rows={5} className="mt-2 w-full rounded-lg border border-slate-700 bg-[#080e19] p-3 text-sm text-slate-200" />
+            </label>
+            <button onClick={() => void saveReview()} disabled={savingReview} className="mt-4 rounded-lg bg-cyan-500 px-4 py-2 text-sm font-semibold text-slate-950 disabled:opacity-50">
+              {savingReview ? 'Saving...' : 'Save review'}
+            </button>
           </section>
 
           <section className="rounded-xl border border-slate-800 bg-[#0d1524] p-5">

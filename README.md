@@ -1,10 +1,12 @@
 ﻿# Sentinel AI
 
-**Local AI-powered security operations and incident investigation platform.**
+**Local security operations dashboard with evidence-linked AI assistance.**
 
-Sentinel AI transforms Wazuh security findings into structured, actionable investigations using local large language model inference. Developed alongside a virtualized enterprise cybersecurity home lab, Sentinel demonstrates the integration of security monitoring, full-stack software engineering, and applied artificial intelligence.
+Sentinel AI imports Wazuh findings, preserves their provenance, and gives analysts a workspace for triage and investigation. Analysts can review findings from any source origin and run local Ollama assessments on synthetic findings.
 
 ## Video Demonstration
+
+The video and screenshots show an earlier version of the interface.
 
 [![Watch the Sentinel AI Demonstration](https://img.youtube.com/vi/to7COcyVQFg/maxresdefault.jpg)](https://www.youtube.com/watch?v=to7COcyVQFg)
 
@@ -17,30 +19,19 @@ Sentinel AI transforms Wazuh security findings into structured, actionable inves
 ## Features
 
 - Security operations dashboard with severity visualization.
-- Bounded manual Wazuh JSON import with source-scoped deduplication and retained evidence.
-- Searchable security alerts with severity and asset filtering.
-- Local AI-assisted incident investigations.
-- Security reference knowledge for contextual event interpretation.
-- Persistent investigation history.
-- MITRE ATT&CK context.
-- Markdown incident report export.
-- Observed asset inventory.
-- Backend and AI inference health monitoring.
+- Bounded manual Wazuh JSON import with normalized timestamps and severity, source-scoped deduplication, and retained raw evidence.
+- Searchable, paginated alerts with severity, asset, and origin filters.
+- Analyst dispositions and investigation notes saved per alert.
+- Evidence-linked AI assessments with versioned snapshots, persistent investigation history, and Markdown report export.
+- Observed asset inventory, MITRE metadata from imported findings, and backend and inference health monitoring.
 
 ## AI-Assisted Investigation
 
 ![AI Investigation](screenshots/ai-investigation.png)
 
-Sentinel uses Qwen3 8B through Ollama to generate structured security assessments, including:
+Sentinel sends a bounded set of allowlisted fields from a synthetic finding to loopback Ollama. The model selects source values by evidence ID and cites evidence for inferences and hypotheses. Recommendations are advisory, and the assessment can explicitly identify insufficient evidence. The backend checks the schema and citations before saving the assessment, the exact projected evidence, and the model, schema, prompt, projection, timestamp, and duration metadata.
 
-- Risk classification and incident summary.
-- Supporting evidence.
-- Possible benign explanations.
-- MITRE ATT&CK analysis.
-- Investigation and remediation recommendations.
-- Uncertainties requiring human verification.
-
-AI-generated assessments support analyst decision-making and do not independently establish whether a security incident has occurred.
+Analyst disposition and notes are recorded separately from model output. Valid citations establish which evidence the model referenced. The analyst still evaluates whether that evidence supports its conclusions. [Assessment design](docs/architecture.md#evidence-linked-ai-assessments)
 
 ## Technology Stack
 
@@ -51,34 +42,40 @@ AI-generated assessments support analyst decision-making and do not independentl
 | Visualization | Recharts |
 | Backend | Python, FastAPI |
 | Database | SQLite, SQLAlchemy |
-| AI inference | Ollama, Qwen3 8B |
-| SIEM | Wazuh |
+| AI inference | Local Ollama, configurable model with Qwen3 8B as the default |
+| SIEM integration | Wazuh JSON imports and opt-in read-only indexer CLI |
+| Tests and CI | Python unittest, FastAPI TestClient, HTTPX MockTransport, GitHub Actions |
 | Virtualization | VMware Workstation |
 
 ## Architecture
 
-Sentinel operates independently of the enterprise lab through exported JSON security findings.
+Manual exports support local investigation without a live SIEM connection. The optional connector has been tested offline against mocked indexer responses.
 
 ```mermaid
 flowchart TD
-    A[Windows and Linux Endpoints] --> B[Wazuh SIEM]
-    B -->|Manual JSON Export| C[FastAPI Backend]
-    C <--> D[(SQLite Database)]
-    C <--> E[Ollama - Qwen3 8B]
-    C <--> F[React Frontend]
-    F --> G[Incident Report Export]
+    A[Wazuh JSON export] --> B[FastAPI import and normalization]
+    B --> D[(SQLite)]
+    W[Wazuh indexer] -.->|Read-only HTTPS, mocked verification| C[Opt-in connector CLI]
+    C -->|Findings and checkpoints| D
+    F[React analyst workspace] <-->|Alerts, analyst review, investigations| B
+    B <-->|Bounded synthetic evidence and assessments| E[Loopback Ollama]
+    F --> G[Markdown report export]
 ```
 
 See [Architecture Documentation](docs/architecture.md) for additional details.
+
+### Offline Wazuh connector
+
+The one-shot CLI uses certificate-verified HTTPS, scoped index searches, bounded pages, retry backoff, and replay-safe SQLite checkpoints. It reports source freshness from the last completed window. There is no background poller, and live Wazuh compatibility remains pending. For configuration and deployment prerequisites, see the [connector reference](docs/wazuh-connector.md).
 
 ## Getting Started
 
 ### Prerequisites
 
 - Python 3.12
-- Node.js and npm
+- Node.js and npm (local verification and CI use Node.js 26)
 - Git
-- Ollama
+- Ollama for AI-assisted investigations
 - Sufficient system memory for local model inference
 
 ### Clone the Repository
@@ -90,29 +87,27 @@ cd sentinel-ai
 
 ### Configure Local AI
 
-Install Ollama from https://ollama.com and download the model:
+To enable AI-assisted investigations, install Ollama and download the default model:
 
 ```bash
 ollama pull qwen3:8b
 ```
 
-Ensure Ollama is running before requesting a new investigation of synthetic telemetry.
-Configure Ollama with a loopback IP address. Operational and unknown-origin findings can be reviewed locally and their saved investigation history remains available.
+Use a local Ollama service bound to loopback before requesting a synthetic investigation. The default `OLLAMA_BASE_URL` is `http://127.0.0.1:11434`. Operational and unknown-origin findings support manual analyst review and access to saved history.
 
 ### Backend Setup — Windows PowerShell
 
 ```powershell
 cd backend
 python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
-Copy-Item .env.example .env
-python -m uvicorn app.main:app --reload
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --reload
 ```
 
 The backend runs at http://127.0.0.1:8000.
 
-For an existing installation, stop Sentinel and back up the `backend/data` directory before the first startup with the new version. Startup applies the SQLite migration. Existing alert and investigation IDs are retained. Legacy findings are labeled **Unknown origin** and their import times remain unknown. To roll back to the earlier application version, restore the pre-upgrade backup.
+For an existing installation, stop Sentinel and back up `backend/data` before the first upgraded startup or connector CLI invocation. SQLite migrations preserve alert IDs, investigation history, and legacy evidence. Existing investigations without snapshots keep their legacy format. To roll back, restore the pre-upgrade backup.
 
 Interactive API documentation is available at http://127.0.0.1:8000/docs.
 
@@ -134,7 +129,7 @@ Open http://localhost:5173.
 2. In Import Security Findings, select **Synthetic or demo** and choose a source key such as `sentinel-demo`.
 3. Upload `samples/example-alerts.json`. Reuse the same origin and source key when replaying the import.
 4. Navigate to Security Alerts.
-5. Select an alert and run an AI investigation.
+5. Select an alert, save an analyst disposition and notes, and run an AI investigation if Ollama is available. Inspect the cited snapshot in the investigation or export a Markdown report.
 
 The included dataset contains four synthetic security findings modeled after controlled lab scenarios. It does not contain original private security telemetry.
 
@@ -164,37 +159,17 @@ For alert browsing, `GET /api/alert-page` supports `search`, `severity`, `agent_
 
 ![System Settings](screenshots/settings.png)
 
-## Security Validation
+## Offline Evaluation
 
-Sentinel was developed and evaluated using findings collected from a virtualized enterprise environment.
-
-| Scenario | Detection Source |
-|---|---|
-| Windows failed authentication | Windows Security Event 4625 |
-| Linux failed SSH authentication | Linux authentication logs |
-| File integrity modification | Wazuh FIM |
-| PowerShell script execution | Windows Event 4104 |
-
-The project also explored false-positive interpretation, particularly distinguishing password policy inspection from actual credential discovery.
+The synthetic matrix exercises Windows and SSH authentication failures, file integrity changes, PowerShell activity, benign policy inventory, ambiguous evidence, and instructions embedded in telemetry. Canned model responses test schema and citation validation, saved snapshot reproducibility, timeouts, failure handling, and legacy reads. Real-model reasoning quality, prompt-injection resistance, and inference latency remain unevaluated. [Offline evaluation rubric](docs/architecture.md#offline-evaluation)
 
 ### Verified Engineering Results
 
 - The dashboard backend used **4 SQL SELECTs instead of 10,001** at 5,000 synthetic alerts, a **99.96% reduction** in a seven-run comparison against the reconstructed legacy query path.
-- **9 HTTP and migration tests** and **4 normalization fixtures** passed in each of three isolated runs. Eight overlapping submissions produced one stored event and seven duplicate responses per run.
+- **34 backend tests and all 4 normalization fixtures** passed in the milestone verification, along with `pip check`, frontend lint, both TypeScript checks, and the production build.
+- At 5,000 seeded synthetic alerts, the in-process 100-finding import benchmark measured **43.25 ms median** and **44.83 ms p95** over 20 measured rounds after three warmups. Across 60 four-way duplicate races at three dataset sizes, each race produced one insert and three duplicate responses.
 
 The benchmark record includes raw timing samples, commands, limitations, historical results, and potential resume phrasing. [Engineering benchmarks](docs/benchmarks.md)
-
-### Historical Release Verification
-
-- Original Wazuh finding normalization: 4/4 reported at release.
-- Synthetic sample normalization: 4/4 passed.
-- Frontend ESLint: passed.
-- TypeScript compilation: passed.
-- Production frontend build: passed.
-- Python compilation: passed.
-- Python dependency integrity: passed.
-- Duplicate import handling: manually verified.
-- Investigation persistence and report export: manually verified.
 
 ### Run Tests
 
@@ -202,10 +177,9 @@ Backend:
 
 ```powershell
 cd backend
-python -m unittest discover -v
-python test_normalizer.py
-python -m compileall app
-python -m pip check
+.\.venv\Scripts\python.exe -B -m unittest discover -v
+.\.venv\Scripts\python.exe -B test_normalizer.py
+.\.venv\Scripts\python.exe -B -m pip check
 ```
 
 Frontend:
@@ -241,21 +215,16 @@ Private security evidence, local databases, environment configuration, and devel
 
 ## Limitations
 
-- Manual SIEM data ingestion.
-- No application-level authentication or authorization.
-- Limited automated test coverage.
-- AI-generated assessments may contain factual inaccuracies.
-- Local inference performance depends on available hardware.
-- Intended for local development and educational use, not production deployment.
+- Manual import is the verified ingestion workflow. Connector compatibility, mappings, and late-arrival behavior still need live verification.
+- The application is intended for local development and lacks application-level authentication and authorization for shared access.
+- Model outputs are advisory. Accuracy, injection resistance, and real inference performance remain unmeasured.
 
 ## Roadmap
 
-- Automated SIEM integration.
-- Expanded security knowledge and retrieval.
-- Authentication and role-based access control.
-- Containerized deployment.
-- Automated integration testing.
-- Expanded incident management workflows.
+- Verify the read-only connector against an approved self-hosted indexer.
+- Evaluate a real local model on synthetic findings and review semantic support and uncertainty.
+- Defer event correlation until the evidence-linked evaluation foundation is established.
+- Add shared deployment safeguards, including access control, evidence auditing, retention, and documented backup and restore.
 
 ## Author
 

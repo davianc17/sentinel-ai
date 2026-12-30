@@ -11,7 +11,7 @@ from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import SQLAlchemyError
 from app.models import Investigation
-from app.schemas import InvestigationResponse, TelemetryOrigin
+from app.schemas import AlertReviewUpdate, InvestigationResponse, TelemetryOrigin
 from app.routers.alert_queries import alert_list_query, alert_order
 
 from app.database import get_db
@@ -176,6 +176,19 @@ def get_alert(
     return alert
 
 
+@router.patch("/{alert_id}/review", response_model=AlertResponse)
+def update_review(alert_id: int, review: AlertReviewUpdate, db: Session = Depends(get_db)):
+    alert = db.get(Alert, alert_id)
+    if not alert:
+        raise HTTPException(status_code=404, detail="Alert not found")
+    alert.disposition = review.disposition
+    alert.analyst_notes = review.analyst_notes
+    alert.status = "reviewed"
+    db.commit()
+    db.refresh(alert)
+    return alert
+
+
 
 
 @router.post(
@@ -203,7 +216,7 @@ def run_analysis(
     try:
         result = analyze_alert(alert)
 
-    except httpx.TimeoutException:
+    except (httpx.TimeoutException, TimeoutError):
         raise HTTPException(
             status_code=504,
             detail="Local AI analysis timed out"
@@ -226,7 +239,14 @@ def run_analysis(
         provider=result.provider,
         model=result.model,
         duration_seconds=result.duration_seconds,
-        analysis=result.analysis.model_dump()
+        analysis=result.analysis.model_dump(),
+        evidence_snapshot=[
+            item.model_dump() for item in result.evidence_snapshot
+        ] if result.evidence_snapshot is not None else None,
+        assessment_schema_version=result.assessment_schema_version,
+        prompt_version=result.prompt_version,
+        evidence_projection_version=result.evidence_projection_version,
+        analysis_timestamp=result.analysis_timestamp.isoformat() if result.analysis_timestamp else None,
     )
 
     try:

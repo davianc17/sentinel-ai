@@ -42,6 +42,8 @@ class Alert(Base):
     status: Mapped[str] = mapped_column(
         String(30), default="new"
     )
+    disposition: Mapped[str | None] = mapped_column(String(30))
+    analyst_notes: Mapped[str | None] = mapped_column(Text)
 
     raw_data: Mapped[dict] = mapped_column(JSON)
 
@@ -67,6 +69,11 @@ class Investigation(Base):
     duration_seconds: Mapped[float] = mapped_column(Float)
 
     analysis: Mapped[dict] = mapped_column(JSON)
+    evidence_snapshot: Mapped[list | None] = mapped_column(JSON(none_as_null=True))
+    assessment_schema_version: Mapped[str | None] = mapped_column(String(30))
+    prompt_version: Mapped[str | None] = mapped_column(String(30))
+    evidence_projection_version: Mapped[str | None] = mapped_column(String(30))
+    analysis_timestamp: Mapped[str | None] = mapped_column(String(32))
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime,

@@ -4,7 +4,7 @@ This record separates reproduced measurements from historical reports. Append da
 
 ## December 29, 2026 — Reproduced measurements
 
-All current results were measured on the uncommitted Milestone 2 working tree based on `26164a6`. The host ran Windows 11 (build 26300) on an AMD Ryzen 7 9800X3D with 16 logical CPUs. Python was 3.12.10 and SQLite was 3.49.1. All backend inputs were generated or checked-in synthetic fixtures. No live SIEM, model, operational telemetry, or application database was involved.
+The original Milestone 2 measurements used the uncommitted working tree based on `26164a6`. Later entries identify their own working-tree state. The host ran Windows 11 (build 26300) on an AMD Ryzen 7 9800X3D with 16 logical CPUs. Python was 3.12.10 and SQLite was 3.49.1. All backend inputs were generated or checked-in synthetic fixtures. No live SIEM, model, operational telemetry, or application database was involved.
 
 ### Dashboard backend performance and scalability
 
@@ -107,6 +107,34 @@ Set-Location backend
 ```
 
 Tests used temporary file-backed SQLite stores and synthetic responses via HTTPX MockTransport. The largest individual traversal fixture contained three distinct findings across two pages. Checks included exact cursor preservation, duplicate replay, rollback, stale concurrent checkpoint rejection, retry bounds, and TLS client configuration. The mock transport verifies client settings without conducting a certificate handshake. No elapsed-time comparison or live connector throughput was measured. The previous performance baselines and scripts remain unchanged.
+
+### Milestone 4 initial review slice
+
+December 29, 2026, on the uncommitted worktree. No new quantitative performance benchmark was collected because this slice adds bounded review persistence rather than a performance path. Regression coverage increased from 21 to 23 backend tests, with both new tests passing in the final 23-test run. The tests use isolated SQLite and verify disposition allowlisting, note-length enforcement, persistence, and reviewed status. This is a test-count result, not a coverage percentage or performance improvement.
+
+### Milestone 4B/4C mocked AI evaluation
+
+December 29, 2026, on the uncommitted worktree based on `1146ddc`.
+Windows and Python 3.12.10, using HTTPX MockTransport and isolated SQLite.
+The final full regression run passed 34 tests versus 23 after the initial
+review slice. The 11 added tests include a seven-finding matrix. All seven
+synthetic findings passed the canned schema, reference, source-value, and
+uncertainty checks in the final run. Negative cases exercised invalid and
+duplicate IDs, fabricated observations, malformed and oversized output,
+provider errors, and timeout. The API suite verified that failed runs did
+not persist investigations and successful snapshots survived alert edits.
+
+```powershell
+Set-Location backend
+.\.venv\Scripts\python.exe -B -m unittest test_ai_evaluation test_ai_investigations -v
+.\.venv\Scripts\python.exe -B -m unittest discover -v
+```
+
+This is regression evidence from a fixed fixture matrix, with one measured
+final suite run and no warmups. It supplies no model accuracy, injection
+resistance, or latency estimate. Schema and reference checks can both pass
+while a statement remains semantically unsupported. Performance baselines
+above retain their original methods and results.
 
 ## December 24, 2026 — Historical reports
 

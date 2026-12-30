@@ -245,4 +245,4 @@ class WazuhIntegrationTests(IsolatedDatabase):
         self.assertEqual(self.alert_count(), 1)
         self.assertEqual(source_status(self.engine, config())["freshness"], "never_completed")
         with self.engine.connect() as db:
-            self.assertEqual(db.exec_driver_sql("PRAGMA user_version").scalar_one(), 2)
+            self.assertEqual(db.exec_driver_sql("PRAGMA user_version").scalar_one(), 4)

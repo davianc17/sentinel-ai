@@ -94,4 +94,10 @@ export const api = {
       },
       body: JSON.stringify(documents),
     }),
+  updateReview: (id: number, review: { disposition: string; analyst_notes: string }) =>
+    request<Alert>(`/api/alerts/${id}/review`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(review),
+    }),
 }

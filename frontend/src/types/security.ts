@@ -24,6 +24,8 @@ export interface Alert {
   mitre_tactic: string | null
   mitre_technique: string | null
   status: string
+  disposition: 'benign' | 'suspicious' | 'confirmed' | 'inconclusive' | 'unreviewed' | null
+  analyst_notes: string | null
 }
 
 export interface AlertDetail extends Alert {
@@ -45,7 +47,7 @@ export interface DashboardSummary {
   recent_alerts: Alert[]
 }
 
-export interface AlertAnalysis {
+export interface LegacyAlertAnalysis {
   summary: string
   risk_level: 'low' | 'medium' | 'high' | 'critical'
   assessment:
@@ -61,6 +63,26 @@ export interface AlertAnalysis {
   uncertainties: string[]
 }
 
+export interface EvidenceClaim {
+  text: string
+  evidence_ids: string[]
+}
+
+export interface StructuredAlertAnalysis {
+  schema_version: '2'
+  risk_level: 'low' | 'medium' | 'high' | 'critical'
+  assessment: 'likely_benign' | 'suspicious' | 'likely_malicious' | 'inconclusive'
+  observed_facts: string[]
+  inferred_conclusions: EvidenceClaim[]
+  hypotheses: EvidenceClaim[]
+  investigation_steps: string[]
+  recommended_actions: string[]
+  uncertainties: string[]
+  insufficient_evidence: boolean
+}
+
+export type AlertAnalysis = LegacyAlertAnalysis | StructuredAlertAnalysis
+
 export interface Investigation {
   id: number
   alert_id: number
@@ -69,6 +91,11 @@ export interface Investigation {
   duration_seconds: number
   created_at: string
   analysis: AlertAnalysis
+  evidence_snapshot: { evidence_id: string; field: string; value: string; truncated: boolean }[] | null
+  assessment_schema_version: string | null
+  prompt_version: string | null
+  evidence_projection_version: string | null
+  analysis_timestamp: string | null
 }
 
 export interface HealthResponse {

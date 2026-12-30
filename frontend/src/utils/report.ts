@@ -9,12 +9,54 @@ export function downloadIncidentReport(
   investigation: Investigation
 ) {
   const analysis = investigation.analysis
+  const structured = 'observed_facts' in analysis
+  const remediation = structured ? analysis.recommended_actions : analysis.remediation_steps
+  const plain = (value: string) => value.replace(/[\r\n]+/g, ' ').replace(
+    /[\\`*_{}[\]()<>#+.!|~:-]/g, character => '\\' + character,
+  )
 
   const list = (items: string[]) =>
     items.map((item, index) =>
-      `${index + 1}. ${item}`
+      `${index + 1}. ${plain(item)}`
     ).join('\n') || 'None recorded.'
 
+  const evidence = structured ? `
+### Observed source values
+
+${list((investigation.evidence_snapshot ?? [])
+  .filter(item => analysis.observed_facts.includes(item.evidence_id))
+  .map(item => `[${item.evidence_id}] ${item.field}: ${item.value}${item.truncated ? ' (excerpt)' : ''}`))}
+
+### AI inferences
+
+${list(analysis.inferred_conclusions.map(item => `${item.text} [${item.evidence_ids.join(', ')}]`))}
+
+### AI hypotheses
+
+${list(analysis.hypotheses.map(item => `${item.text} [${item.evidence_ids.join(', ')}]`))}
+
+### Evidence snapshot
+
+${list((investigation.evidence_snapshot ?? []).map(
+  item => `[${item.evidence_id}] ${item.field}: ${item.value}${item.truncated ? ' (excerpt)' : ''}`,
+))}
+` : `
+### Executive summary
+
+${plain(analysis.summary)}
+
+### Supporting evidence
+
+${list(analysis.evidence)}
+
+### Possible benign explanations
+
+${list(analysis.possible_benign_explanations)}
+
+### MITRE ATT&CK analysis
+
+${plain(analysis.mitre_analysis)}
+`
   const report = `# Sentinel AI — Incident Investigation Report
 
 ## Report Information
@@ -22,53 +64,44 @@ export function downloadIncidentReport(
 - Alert ID: ${alert.id}
 - Investigation ID: ${investigation.id}
 - Generated: ${new Date().toISOString()}
-- AI Provider: ${investigation.provider}
-- AI Model: ${investigation.model}
+- AI Provider: ${plain(investigation.provider)}
+- AI Model: ${plain(investigation.model)}
+- Analysis time: ${investigation.analysis_timestamp ?? 'Unavailable for legacy analysis'}
+- Assessment version: ${investigation.assessment_schema_version ?? 'Legacy'}
+- Prompt version: ${investigation.prompt_version ?? 'Unavailable'}
+- Evidence projection version: ${investigation.evidence_projection_version ?? 'Unavailable'}
 - Analysis Duration: ${investigation.duration_seconds}s
 - Review Status: Pending human verification
 
 ## Original Security Finding
 
-- Title: ${alert.title}
-- Asset: ${alert.agent_name}
-- Hostname: ${alert.hostname || 'Unknown'}
+- Title: ${plain(alert.title)}
+- Asset: ${plain(alert.agent_name)}
+- Hostname: ${plain(alert.hostname || 'Unknown')}
 - Telemetry origin: ${alert.origin}
-- Source key: ${alert.source_key}
-- Original timestamp: ${alert.original_timestamp}
-- Normalized timestamp (UTC): ${alert.normalized_timestamp || 'Unknown'}
-- Original SIEM severity: ${alert.original_severity || 'Unknown'}
-- Normalized SIEM severity: ${alert.severity}
-- Event Code: ${alert.event_code || 'Unknown'}
-- Username: ${alert.username || 'Unknown'}
-- Source IP: ${alert.source_ip || 'Unknown'}
-- Integration: ${alert.integration || 'Unknown'}
-- MITRE Tactic: ${alert.mitre_tactic || 'Unknown'}
-- MITRE Technique: ${alert.mitre_technique || 'Unknown'}
+- Source key: ${plain(alert.source_key)}
+- Original timestamp: ${plain(alert.original_timestamp)}
+- Normalized timestamp (UTC): ${plain(alert.normalized_timestamp || 'Unknown')}
+- Original SIEM severity: ${plain(alert.original_severity || 'Unknown')}
+- Normalized SIEM severity: ${plain(alert.severity)}
+- Event Code: ${plain(alert.event_code || 'Unknown')}
+- Username: ${plain(alert.username || 'Unknown')}
+- Source IP: ${plain(alert.source_ip || 'Unknown')}
+- Integration: ${plain(alert.integration || 'Unknown')}
+- MITRE Tactic: ${plain(alert.mitre_tactic || 'Unknown')}
+- MITRE Technique: ${plain(alert.mitre_technique || 'Unknown')}
 
 ## Original Event Message
 
-${alert.message || 'No message available.'}
+${plain(alert.message || 'No message available.')}
 
 ## AI Assessment
 
 - Assessed Risk: ${analysis.risk_level}
 - Assessment: ${analysis.assessment.replaceAll('_', ' ')}
 
-### Executive Summary
-
-${analysis.summary}
-
-### Supporting Evidence
-
-${list(analysis.evidence)}
-
-### Possible Benign Explanations
-
-${list(analysis.possible_benign_explanations)}
-
-### MITRE ATT&CK Analysis
-
-${analysis.mitre_analysis}
+${structured && analysis.insufficient_evidence ? 'Insufficient evidence for a disposition.' : ''}
+${evidence}
 
 ### Recommended Investigation Steps
 
@@ -76,7 +109,7 @@ ${list(analysis.investigation_steps)}
 
 ### Recommended Remediation
 
-${list(analysis.remediation_steps)}
+${list(remediation)}
 
 ### Uncertainties and Missing Evidence
 

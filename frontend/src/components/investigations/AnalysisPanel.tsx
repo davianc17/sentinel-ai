@@ -39,6 +39,11 @@ export default function AnalysisPanel({
   investigation: Investigation
 }) {
   const { analysis } = investigation
+  const structured = 'observed_facts' in analysis
+  const snapshot = investigation.evidence_snapshot ?? []
+  const observedFacts = structured
+    ? snapshot.filter(item => analysis.observed_facts.includes(item.evidence_id))
+    : []
 
   return (
     <div className="space-y-5">
@@ -75,13 +80,13 @@ export default function AnalysisPanel({
           </div>
         </div>
 
-        <h4 className="mb-2 mt-6 text-sm font-semibold text-white">
-          Executive Summary
-        </h4>
-
-        <p className="text-sm leading-relaxed text-slate-300">
-          {analysis.summary}
-        </p>
+        {structured ? (
+          analysis.insufficient_evidence && (
+            <p className="mt-4 text-sm text-yellow-200">Insufficient evidence for a disposition.</p>
+          )
+        ) : (
+          <p className="mt-4 text-sm text-slate-300">{analysis.summary}</p>
+        )}
 
         <p className="mt-5 text-xs text-slate-500">
           Generated locally by {investigation.model}
@@ -89,25 +94,36 @@ export default function AnalysisPanel({
         </p>
       </section>
 
-      <ListSection
-        title="Supporting Evidence"
-        items={analysis.evidence}
-      />
-
-      <ListSection
-        title="Possible Benign Explanations"
-        items={analysis.possible_benign_explanations}
-      />
-
-      <section className="rounded-xl border border-slate-800 bg-[#0d1524] p-5">
-        <h3 className="mb-3 font-semibold text-white">
-          MITRE ATT&CK Analysis
-        </h3>
-
-        <p className="text-sm leading-relaxed text-slate-300">
-          {analysis.mitre_analysis}
-        </p>
-      </section>
+      {structured ? (
+        <>
+          <ListSection title="Observed source values" items={observedFacts.map(
+            item => `[${item.evidence_id}] ${item.field}: ${item.value}${item.truncated ? ' (excerpt)' : ''}`,
+          )} />
+          <ListSection title="AI inferences" items={analysis.inferred_conclusions.map(
+            claim => `${claim.text} [${claim.evidence_ids.join(', ')}]`,
+          )} />
+          <ListSection title="AI hypotheses" items={analysis.hypotheses.map(
+            claim => `${claim.text} [${claim.evidence_ids.join(', ')}]`,
+          )} />
+          <details className="rounded-xl border border-slate-800 bg-[#0d1524] p-5">
+            <summary className="cursor-pointer font-semibold">Evidence snapshot</summary>
+            <dl className="mt-4 space-y-3 break-words text-sm">
+              {snapshot.map(item => (
+                <div key={item.evidence_id}>
+                  <dt className="text-cyan-400">[{item.evidence_id}] {item.field}{item.truncated && ' (excerpt)'}</dt>
+                  <dd className="whitespace-pre-wrap text-slate-300">{item.value}</dd>
+                </div>
+              ))}
+            </dl>
+          </details>
+        </>
+      ) : (
+        <>
+          <ListSection title="Supporting Evidence" items={analysis.evidence} />
+          <ListSection title="Possible Benign Explanations" items={analysis.possible_benign_explanations} />
+          <ListSection title="MITRE ATT&CK Analysis" items={[analysis.mitre_analysis]} />
+        </>
+      )}
 
       <ListSection
         title="Recommended Investigation Steps"
@@ -115,8 +131,8 @@ export default function AnalysisPanel({
       />
 
       <ListSection
-        title="Recommended Remediation"
-        items={analysis.remediation_steps}
+        title="Advisory Actions"
+        items={structured ? analysis.recommended_actions : analysis.remediation_steps}
       />
 
       <ListSection
