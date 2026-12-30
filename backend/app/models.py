@@ -25,7 +25,7 @@ class Alert(Base):
     source_key: Mapped[str] = mapped_column(String(80))
     raw_document: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
     imported_at: Mapped[str | None] = mapped_column(String(32))
-    agent_name: Mapped[str] = mapped_column(String(100))
+    agent_name: Mapped[str] = mapped_column(String(255))
     hostname: Mapped[str | None] = mapped_column(String(255))
     title: Mapped[str] = mapped_column(String(500))
     severity: Mapped[str] = mapped_column(String(30))

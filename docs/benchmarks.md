@@ -136,6 +136,24 @@ resistance, or latency estimate. Schema and reference checks can both pass
 while a statement remains semantically unsupported. Performance baselines
 above retain their original methods and results.
 
+## December 30, 2026 — Assets and Investigations scalability benchmark
+
+On uncommitted branch `refactor/engineering-quality` (based on `67f89c3`), same host OS/CPU/Python 3.12.10/SQLite 3.49.1 environment as the December 29 entries. The script uses FastAPI `TestClient` in process with a fresh temporary file-backed SQLite database per dataset size (25 synthetic assets, four balanced severities, one schema-v2 investigation per four findings, synthetic padding in `raw_data` and `evidence_snapshot`). Each endpoint had two warmups and **10 measured runs**.
+
+Reproduce from `backend/`:
+
+```powershell
+.\.venv\Scripts\python.exe -B benchmark_assets_investigations.py --sizes 100 1000 5000 --warmups 2 --runs 10
+```
+
+| Seed alerts / investigations | Assets path median latency (`/api/alerts` → `/api/assets`) | Assets payload bytes | Investigations path median latency (`/api/investigations` → `/api/investigations-page?limit=50`) | Investigations payload bytes |
+|---:|---:|---:|---:|---:|
+| 100 / 25 | 3.28 → 3.16 ms (-3.66%) | 67,777 → 6,779 B (-90.00%) | 2.70 → 2.85 ms (+5.56%) | 21,389 → 6,142 B (-71.28%) |
+| 1,000 / 250 | 13.55 → 5.00 ms (-63.10%) | 680,680 → 6,880 B (-98.99%) | 6.14 → 2.84 ms (-53.75%) | 214,365 → 12,358 B (-94.23%) |
+| 5,000 / 1,250 | 72.19 → 15.34 ms (-78.75%) | 3,416,680 → 6,978 B (-99.80%) | 27.07 → 3.32 ms (-87.74%) | 1,073,616 → 12,511 B (-98.83%) |
+
+**Limits.** Measures in-process ASGI handling, SQLite queries, Pydantic validation, and JSON serialization over synthetic fixtures; excludes network transport, TLS, browser rendering, and concurrent writers. At tiny sizes (100 alerts / 25 investigations), the extra SQL aggregate query for `/api/investigations-page` adds ~0.15 ms overhead while still cutting payload size by 71.28%. Legacy `/api/alerts` and `/api/investigations` endpoints remain unchanged for backward compatibility.
+
 ## December 24, 2026 — Historical reports
 
 The v0.1.0-era README in commit `3758386` reported **4/4 original Wazuh findings** and **4/4 synthetic findings** passing normalization. It also reported successful lint, type checking, production build, Python compilation and dependency checks, and manual verification of duplicate handling, persistence, and report export. These are historical reports. That record did not retain the original execution logs, number of runs, exact environment, private input artifacts, or comparable baseline. The original findings were not accessed or reproduced. The current synthetic suite is reported separately above.

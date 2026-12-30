@@ -136,3 +136,43 @@ class InvestigationResponse(AnalysisResponse):
 
     id: int
     created_at: datetime
+
+
+class AssetSummary(BaseModel):
+    name: str
+    hostname: str | None
+    platform: Literal["Windows", "Linux", "Mixed evidence", "Unknown"]
+    total: int
+    high: int
+    latest_alert_id: int
+    latest_title: str
+    latest_timestamp: str
+    latest_normalized_timestamp: str
+
+
+class AssetsResponse(BaseModel):
+    items: list[AssetSummary]
+    total_assets: int
+    total_findings: int
+    assets_with_high_risk: int
+
+
+class InvestigationSummary(BaseModel):
+    id: int
+    alert_id: int
+    provider: str
+    model: str
+    duration_seconds: float
+    created_at: datetime
+    risk_level: str
+    assessment: str
+    alert_title: str | None
+    agent_name: str | None
+
+
+class InvestigationPage(BaseModel):
+    items: list[InvestigationSummary]
+    next_cursor: int | None
+    total_investigations: int
+    unique_alerts: int
+    average_duration_seconds: float
