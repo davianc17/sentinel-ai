@@ -248,3 +248,20 @@ class CorrelationReviewUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     analyst_disposition: Literal["benign", "suspicious", "confirmed", "inconclusive", "unreviewed"]
     analyst_notes: str = Field(default="", max_length=10_000)
+
+
+class CorrelationAssessmentResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    case_id: int
+    provider: str
+    model: str
+    duration_seconds: float
+    analysis: StructuredAlertAnalysis
+    evidence_snapshot: list[EvidenceItem]
+    assessment_schema_version: str
+    prompt_version: str
+    evidence_projection_version: str
+    analysis_timestamp: str
+    created_at: str

@@ -8,6 +8,7 @@ import type {
   ImportResponse,
   AlertPage,
   AssetsResponse,
+  CorrelationAssessment,
   CorrelationCaseDetail,
   CorrelationCasePage,
   CorrelationCaseSummary,
@@ -154,5 +155,13 @@ export const api = {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(review),
+    }),
+
+  getCorrelationAssessments: (id: number) =>
+    request<CorrelationAssessment[]>(`/api/correlation-cases/${id}/assessments`),
+
+  analyzeCorrelationCase: (id: number) =>
+    request<CorrelationAssessment>(`/api/correlation-cases/${id}/analyze`, {
+      method: 'POST',
     }),
 }

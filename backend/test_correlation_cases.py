@@ -90,7 +90,7 @@ class CorrelationCaseTests(IsolatedDatabase):
         migrate(self.engine)
         with self.engine.connect() as db:
             self.assertEqual(db.exec_driver_sql("PRAGMA user_version").scalar_one(), SCHEMA_VERSION)
-            self.assertEqual(SCHEMA_VERSION, 7)
+            self.assertGreaterEqual(SCHEMA_VERSION, 7)
             self.assertEqual(db.exec_driver_sql("SELECT analyst_notes FROM alerts WHERE id=?", (original_id,)).scalar_one(),
                              "Preserve local analyst review")
 

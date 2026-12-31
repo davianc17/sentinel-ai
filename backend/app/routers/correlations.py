@@ -4,6 +4,7 @@ import logging
 from datetime import datetime, timezone
 from typing import Literal
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from pydantic import ValidationError
 from sqlalchemy import select
@@ -11,8 +12,9 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, defer
 
 from app.database import get_db
-from app.models import Alert, CorrelationCase
+from app.models import Alert, CorrelationAssessment, CorrelationCase
 from app.schemas import (
+    CorrelationAssessmentResponse,
     CorrelationCaseDetail,
     CorrelationCasePage,
     CorrelationCaseSummary,
@@ -20,6 +22,7 @@ from app.schemas import (
     TelemetryOrigin,
 )
 from app.services.auth_events import extract_auth_event
+from app.services.correlation_analyzer import analyze_correlation_case
 from app.services.correlation_cases import MAX_CASE_EVIDENCE
 
 logger = logging.getLogger(__name__)
@@ -250,3 +253,75 @@ def update_correlation_case_review(
         logger.error("Correlation case review storage failure (%s)", type(error).__name__)
         raise HTTPException(status_code=503, detail="Unable to save correlation case review") from None
     return response
+
+
+@router.get("/{case_id}/assessments", response_model=list[CorrelationAssessmentResponse])
+def list_correlation_assessments(
+    case_id: int = Path(ge=1, le=MAX_CASE_ID),
+    limit: int = Query(20, ge=1, le=50),
+    db: Session = Depends(get_db),
+):
+    if not db.get(CorrelationCase, case_id):
+        raise HTTPException(status_code=404, detail="Correlation case not found")
+    rows = db.scalars(
+        select(CorrelationAssessment)
+        .where(CorrelationAssessment.case_id == case_id)
+        .order_by(CorrelationAssessment.id.desc())
+        .limit(limit)
+    ).all()
+    return rows
+
+
+@router.post("/{case_id}/analyze", response_model=CorrelationAssessmentResponse)
+def run_correlation_analysis(
+    case_id: int = Path(ge=1, le=MAX_CASE_ID),
+    db: Session = Depends(get_db),
+):
+    case = db.get(CorrelationCase, case_id)
+    if not case:
+        raise HTTPException(status_code=404, detail="Correlation case not found")
+    if case.origin != "synthetic":
+        raise HTTPException(
+            status_code=403,
+            detail="New AI analysis is available for synthetic telemetry only",
+        )
+
+    detail = get_correlation_case(case_id=case_id, db=db)
+    try:
+        result = analyze_correlation_case(
+            case,
+            detail["supporting_evidence"],
+            detail["companion_evidence"],
+            supporting_incomplete=detail["supporting_evidence_incomplete"],
+            companion_truncated=detail["companion_scan_truncated"],
+        )
+    except (httpx.TimeoutException, TimeoutError):
+        raise HTTPException(status_code=504, detail="Local AI analysis timed out") from None
+    except httpx.HTTPError:
+        raise HTTPException(status_code=503, detail="Local AI provider unavailable") from None
+    except (ValueError, KeyError):
+        raise HTTPException(status_code=502, detail="Invalid AI analysis response") from None
+
+    now_iso = datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+    record = CorrelationAssessment(
+        case_id=case.id,
+        provider=result.provider,
+        model=result.model,
+        duration_seconds=result.duration_seconds,
+        analysis=result.analysis.model_dump(),
+        evidence_snapshot=[item.model_dump() for item in result.evidence_snapshot],
+        assessment_schema_version=result.assessment_schema_version,
+        prompt_version=result.prompt_version,
+        evidence_projection_version=result.evidence_projection_version,
+        analysis_timestamp=result.analysis_timestamp.isoformat(timespec="microseconds").replace("+00:00", "Z"),
+        created_at=now_iso,
+    )
+    try:
+        db.add(record)
+        db.commit()
+        db.refresh(record)
+    except SQLAlchemyError as error:
+        db.rollback()
+        logger.error("Correlation assessment storage failure (%s)", type(error).__name__)
+        raise HTTPException(status_code=500, detail="Failed to save correlation assessment") from None
+    return record

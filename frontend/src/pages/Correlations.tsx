@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { GitMerge, ShieldAlert, Clock, ArrowUpRight } from 'lucide-react'
+import { GitMerge, ShieldAlert, Clock, ArrowUpRight, BrainCircuit, LoaderCircle } from 'lucide-react'
 import { api } from '../services/api'
-import type { CorrelationCaseDetail, CorrelationCasePage } from '../types/security'
+import type { CorrelationAssessment, CorrelationCaseDetail, CorrelationCasePage } from '../types/security'
 import SeverityBadge from '../components/alerts/SeverityBadge'
+import AnalysisPanel from '../components/investigations/AnalysisPanel'
 import {
   authRoleLabel,
   coverageLabel,
@@ -27,6 +28,9 @@ export default function Correlations() {
   const [reviewDisposition, setReviewDisposition] = useState('unreviewed')
   const [reviewNotes, setReviewNotes] = useState('')
   const [saving, setSaving] = useState(false)
+  const [assessments, setAssessments] = useState<CorrelationAssessment[]>([])
+  const [selectedAssessment, setSelectedAssessment] = useState<CorrelationAssessment | null>(null)
+  const [analyzing, setAnalyzing] = useState(false)
 
   const cursor = cursors.at(-1) ?? null
   const detail = loadedDetail?.id === selectedId ? loadedDetail : null
@@ -57,13 +61,18 @@ export default function Correlations() {
   useEffect(() => {
     if (selectedId === null) return
     const controller = new AbortController()
-    api.getCorrelationCase(selectedId, controller.signal)
-      .then(item => {
+    Promise.all([
+      api.getCorrelationCase(selectedId, controller.signal),
+      api.getCorrelationAssessments(selectedId),
+    ])
+      .then(([item, history]) => {
         if (controller.signal.aborted) return
         setFailedDetailId(null)
         setDetail(item)
         setReviewDisposition(item.analyst_disposition)
         setReviewNotes(item.analyst_notes || '')
+        setAssessments(history)
+        setSelectedAssessment(history[0] ?? null)
       })
       .catch(err => {
         if (!controller.signal.aborted) {
@@ -73,6 +82,21 @@ export default function Correlations() {
       })
     return () => controller.abort()
   }, [selectedId])
+
+  async function runAIAnalysis() {
+    if (selectedId === null) return
+    setAnalyzing(true)
+    setError('')
+    try {
+      const created = await api.analyzeCorrelationCase(selectedId)
+      setAssessments(prev => [created, ...prev])
+      setSelectedAssessment(created)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'AI correlation analysis failed')
+    } finally {
+      setAnalyzing(false)
+    }
+  }
 
   function selectCase(id: number) {
     if (id === selectedId) return
@@ -330,6 +354,55 @@ export default function Correlations() {
                   </div>
                 </details>
               )}
+
+              <div className="rounded-xl border border-slate-800 bg-[#0d1524] p-5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h4 className="font-semibold text-white">AI-Assisted Case Assessment</h4>
+                  {detail.origin === 'synthetic' ? (
+                    <button
+                      onClick={() => void runAIAnalysis()}
+                      disabled={analyzing}
+                      className="inline-flex items-center gap-2 rounded-lg bg-cyan-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-50"
+                    >
+                      {analyzing ? <LoaderCircle size={15} className="animate-spin" /> : <BrainCircuit size={15} />}
+                      {analyzing ? 'Analyzing...' : 'Analyze with AI'}
+                    </button>
+                  ) : (
+                    <span className="text-xs text-slate-400">Synthetic telemetry only</span>
+                  )}
+                </div>
+                {assessments.length > 0 ? (
+                  <div className="mt-4 space-y-4">
+                    <div className="flex flex-wrap gap-2">
+                      {assessments.map(a => (
+                        <button
+                          key={a.id}
+                          onClick={() => setSelectedAssessment(a)}
+                          className={`rounded-md border px-2.5 py-1 text-xs ${
+                            selectedAssessment?.id === a.id
+                              ? 'border-cyan-500/40 bg-cyan-500/10 text-cyan-300'
+                              : 'border-slate-700 text-slate-400 hover:bg-slate-800'
+                          }`}
+                        >
+                          #{a.id} · {a.model} · {a.duration_seconds}s
+                        </button>
+                      ))}
+                    </div>
+                    {selectedAssessment && (
+                      <AnalysisPanel
+                        investigation={{
+                          ...selectedAssessment,
+                          alert_id: selectedAssessment.case_id,
+                        }}
+                      />
+                    )}
+                  </div>
+                ) : (
+                  <p className="mt-3 text-xs text-slate-400">
+                    No AI assessments saved for this case yet. AI output is advisory and kept separate from deterministic rule results and analyst dispositions.
+                  </p>
+                )}
+              </div>
 
               <div className="rounded-xl border border-slate-800 bg-[#0d1524] p-5">
                 <h4 className="font-semibold text-white">Analyst Disposition</h4>

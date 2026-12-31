@@ -129,3 +129,22 @@ class CorrelationCase(Base):
     analyst_notes: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[str] = mapped_column(String(32))
     updated_at: Mapped[str] = mapped_column(String(32))
+
+
+class CorrelationAssessment(Base):
+    """Versioned AI assessment for a synthetic correlation case."""
+
+    __tablename__ = "correlation_assessments"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    case_id: Mapped[int] = mapped_column(ForeignKey("correlation_cases.id"), index=True)
+    provider: Mapped[str] = mapped_column(String(50))
+    model: Mapped[str] = mapped_column(String(100))
+    duration_seconds: Mapped[float] = mapped_column(Float)
+    analysis: Mapped[dict] = mapped_column(JSON)
+    evidence_snapshot: Mapped[list] = mapped_column(JSON)
+    assessment_schema_version: Mapped[str] = mapped_column(String(30))
+    prompt_version: Mapped[str] = mapped_column(String(30))
+    evidence_projection_version: Mapped[str] = mapped_column(String(30))
+    analysis_timestamp: Mapped[str] = mapped_column(String(32))
+    created_at: Mapped[str] = mapped_column(String(32))

@@ -5,11 +5,11 @@ from sqlalchemy import inspect
 from sqlalchemy.engine import Engine
 
 from app.database import Base
-from app.models import Alert, CorrelationCase, WazuhCheckpoint
+from app.models import Alert, CorrelationAssessment, CorrelationCase, WazuhCheckpoint
 from app.services.normalizer import get_nested, normalize_severity, normalize_timestamp
 
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 
 def migrate(engine: Engine) -> None:
@@ -125,6 +125,8 @@ def migrate(engine: Engine) -> None:
 
             if 0 < version < 7:
                 CorrelationCase.__table__.create(connection, checkfirst=True)
+            if 0 < version < 8:
+                CorrelationAssessment.__table__.create(connection, checkfirst=True)
 
             inspector = inspect(connection)
             columns = {column["name"] for column in inspector.get_columns("correlation_cases")}

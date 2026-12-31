@@ -220,3 +220,18 @@ export interface CorrelationCaseDetail extends CorrelationCaseSummary {
   companion_scan_truncated: boolean
   caveat: string
 }
+
+export interface CorrelationAssessment {
+  id: number
+  case_id: number
+  provider: string
+  model: string
+  duration_seconds: number
+  analysis: StructuredAlertAnalysis
+  evidence_snapshot: { evidence_id: string; field: string; value: string; truncated: boolean }[]
+  assessment_schema_version: string
+  prompt_version: string
+  evidence_projection_version: string
+  analysis_timestamp: string
+  created_at: string
+}
