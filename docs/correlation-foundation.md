@@ -82,4 +82,34 @@ The [isolated revalidation](authentication-validation.md#isolated-identity-reval
 3. To evaluate `[start_utc, end_utc)` by occurrence, define and validate how clock skew and delivery delay translate it to a wider receipt interval, or establish another source-backed completeness guarantee. Wait through the validated lateness horizon, require a complete non-truncated local scan for the relevant scope, and apply exact occurrence bounds. If that guarantee is unavailable, abstain. Even then, completeness is relative to the approved observable feed, since endpoint logging and forwarding can miss activity.
 4. Hold unresolved or conflicting records outside eligible evidence and abstain where missing evidence can change a scoped decision. For a failure-then-success sequence, require a verified common host/account scope and strict occurrence-time ordering. Do not use finding ID or insertion order to decide succession at an equal timestamp.
 
-These requirements are a proposed contract. The bounded reader and receipt checkpoint do not enforce it. `CORR-001` and `CORR-002` remain deferred.
+These requirements are a proposed contract. The bounded reader and receipt checkpoint do not enforce it. Operational rule activation remains disabled.
+
+## Milestone 2 — Pure Linux SSH rule evaluator (implemented, uncommitted)
+
+Added [auth_rules.py](../backend/app/services/auth_rules.py) and [test_auth_rules.py](../backend/test_auth_rules.py) on `refactor/engineering-quality` over `7a0c044`:
+
+- **Scope:** Validated Linux SSH password primary records only (`auth_role == "primary_attempt"`, `platform == "linux"`, `mechanism in {"linux_ssh_password", None}`). Excludes Windows threshold evaluation, PAM companions, duplicate findings, and lifecycle events.
+- **Occurrence coverage (`OccurrenceCoverage`):** Fails closed unless explicit occurrence bounds, receipt bounds, completed ingestion checkpoint, `window_in_progress=False`, `scan_truncated=False`, and an explicitly validated `lateness_horizon_seconds` covering `receipt_end >= occurrence_end + lateness_horizon` are provided. Never invents a production lateness horizon.
+- **Operational guard:** Operational evaluation is disabled by default (`allow_operational=False`).
+- **Rules:**
+  - `CORR-001`: ≥ 5 distinct primary Linux SSH password failure records within a rolling 300s window (exact integer nanosecond arithmetic).
+  - `CORR-002`: Qualifying `CORR-001` sequence followed **strictly after** by 1 distinct primary password success within 300s of the last qualifying failure (a preceding success never qualifies).
+- **Output:** Deterministic `RuleEvaluationResult` with `coverage_status="complete_ingested_findings_only"`, `endpoint_telemetry_completeness="unknown_not_guaranteed"`, supporting alert/finding IDs, abstention reasons, and explicit non-compromise caveat.
+- **Verification (December 31, 2026):** `.\.venv\Scripts\python.exe -B -m unittest discover -v` → **97/97 passed** in 3.809s (8 new tests in `test_auth_rules.py`); `test_normalizer.py` → **4/4 passed**; `pip check` → clean.
+
+## Milestones 3–6 — Hardening, Persistence, API & UI (December 31, 2026)
+
+Committed locally on `refactor/engineering-quality` (`2d8120c`, `f058e39`, `f2d252c`):
+
+- **Hardened evaluator ([auth_rules.py](../backend/app/services/auth_rules.py)):** Strictly requires `mechanism == "linux_ssh_password"` (rejects `mechanism=None`), emits deterministic `match_id` (`case:<sha256>`) and `rule_version="1"`, enforces receipt bounds against supporting events, emits non-overlapping maximal failure bursts, and keeps `allow_operational=False`.
+- **Evaluation & benchmark ([evaluate_auth_rules.py](../backend/evaluate_auth_rules.py)):** 12 labeled synthetic scenarios (`tp=5`, `fp=0`, `fn=0`, precision/recall `1.0`, `4/4` abstentions) and multi-size latency timings logged in [benchmarks.md](benchmarks.md). Read-only inspection of the isolated 136-finding database (`mode=ro`, `PRAGMA query_only=ON`) returned `rule_status="abstained"`, `matches=0`, reasons `('operational_evaluation_disabled', 'missing_ingestion_checkpoint', 'unvalidated_lateness_horizon', 'unresolved_or_conflicting_evidence')`.
+- **Persistent correlation cases (SQLite schema v7):** Added `CorrelationCase` ([models.py](../backend/app/models.py)), idempotent v6→v7 migration ([migrations.py](../backend/app/migrations.py)), and atomic replay-safe `persist_rule_matches()` ([correlation_cases.py](../backend/app/services/correlation_cases.py)) that never overwrites analyst dispositions/notes. Kept strictly separate from AI `investigations`.
+- **API & React UI:** Added bounded paginated `GET /api/correlation-cases`, `GET /api/correlation-cases/{case_id}`, and `PATCH /api/correlation-cases/{case_id}/review` ([correlations.py](../backend/app/routers/correlations.py)), plus the `/correlations` dashboard page ([Correlations.tsx](../frontend/src/pages/Correlations.tsx)) displaying chronological primary/companion evidence, coverage limitations, origin badges, and non-compromise caveats.
+
+### Independent Review Checklist
+
+- [ ] Verify `mechanism=None` cannot enter `CORR-001` / `CORR-002`.
+- [ ] Verify `persist_rule_matches()` rollback on failure and analyst-disposition preservation on replay.
+- [ ] Verify `GET /api/correlation-cases` cursor pagination, filtering, and `PATCH .../review` allowlist validation.
+- [ ] Verify `/correlations` UI handles empty, loading, error, synthetic, and operational badges without claiming compromise.
+- [ ] Confirm operational rule evaluation remains disabled (`allow_operational=False`) and Windows threshold rules remain unimplemented.

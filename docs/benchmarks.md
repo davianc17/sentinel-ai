@@ -154,6 +154,26 @@ Reproduce from `backend/`:
 
 **Limits.** Measures in-process ASGI handling, SQLite queries, Pydantic validation, and JSON serialization over synthetic fixtures; excludes network transport, TLS, browser rendering, and concurrent writers. At tiny sizes (100 alerts / 25 investigations), the extra SQL aggregate query for `/api/investigations-page` adds ~0.15 ms overhead while still cutting payload size by 71.28%. Legacy `/api/alerts` and `/api/investigations` endpoints remain unchanged for backward compatibility.
 
+## December 31, 2026 — Linux SSH correlation evaluator (synthetic)
+
+On `refactor/engineering-quality` at commit `2d8120c`, same Windows 11 / Python 3.12.10 host. No live Indexer, operational database, or AI model was involved.
+
+```powershell
+Set-Location backend
+.\.venv\Scripts\python.exe -B evaluate_auth_rules.py --sizes 100 1000 5000 --warmups 2 --runs 10
+```
+
+- **Labeled synthetic evaluation (12 scenarios):** `tp=5`, `fp=0`, `fn=0`, **precision `1.0`**, **recall `1.0`**, expected abstentions `4`, actual abstentions `4` (33.33% abstention rate). *Synthetic fixture correctness only — not real-world detection accuracy.*
+- **In-memory rule evaluation latency (2 warmups, 10 measured runs per size):**
+
+| Records | Matches | Median | Max |
+|---:|---:|---:|---:|
+| 100 | 11 | 1.299 ms | 1.396 ms |
+| 1,000 | 51 | 12.234 ms | 12.444 ms |
+| 5,000 | 51 | 60.489 ms | 61.100 ms |
+
+**Limits.** Measures pure Python rule evaluation over already-built `TimelineBuildResult` fixtures; excludes SQLite retrieval, HTTP transport, and browser rendering. Operational correlation evaluation remains disabled (`allow_operational=False`).
+
 ## December 24, 2026 — Historical reports
 
 The v0.1.0-era README in commit `3758386` reported **4/4 original Wazuh findings** and **4/4 synthetic findings** passing normalization. It also reported successful lint, type checking, production build, Python compilation and dependency checks, and manual verification of duplicate handling, persistence, and report export. These are historical reports. That record did not retain the original execution logs, number of runs, exact environment, private input artifacts, or comparable baseline. The original findings were not accessed or reproduced. The current synthetic suite is reported separately above.
