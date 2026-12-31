@@ -139,7 +139,7 @@ class AuthExtractionTests(unittest.TestCase):
 
     def test_native_record_id_requires_host_channel_and_time_and_handles_reuse(self):
         raw = windows(eid=None)
-        raw["winlog"] = {"record_id": 42}
+        raw["winlog"] = {"record_id": 42, "time_created": START}
         self.assertIsNone(record(1, raw).event_identity_key)
         raw["winlog"]["channel"] = "Security"
         key = record(1, raw).event_identity_key
@@ -152,6 +152,7 @@ class AuthExtractionTests(unittest.TestCase):
                 other["winlog"]["channel"] = "OtherChannel"
             elif sibling == "time":
                 other["event"]["start"] = END
+                other["winlog"]["time_created"] = END
             else:
                 other["host"]["name"] = "other.example.test"
             self.assertNotEqual(record(2, other).event_identity_key, key, sibling)
@@ -255,3 +256,323 @@ class AuthTimelineTests(IsolatedDatabase):
         result = build_auth_timelines(records, window=(START, END))
         self.assertFalse(result.timelines)
         self.assertEqual(result.excluded_groups[0].reason, "conflicting_occurrence_times")
+
+
+class LabObservationClassificationTests(unittest.TestCase):
+    def native(self, code="4624", ts=START, **data):
+        raw = windows(code, time=ts, **data)
+        raw["winlog"] = {
+            "record_id": 22, "channel": "Security", "time_created": ts,
+            "event_data": {"LogonType": "10"},
+        }
+        return raw
+
+    def test_windows_xml_parser_extracts_fields_and_blocks_unsafe_xml(self):
+        from app.services.windows_xml import MAX_WINDOWS_XML_BYTES, parse_windows_event_xml
+
+        sample_xml = """<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
+          <System>
+            <Provider Name="Microsoft-Windows-Security-Auditing"/>
+            <EventID>4625</EventID>
+            <TimeCreated SystemTime="2026-12-31T10:00:01.1234567Z"/>
+            <EventRecordID>55001</EventRecordID>
+            <Correlation ActivityID="{11111111-1111-1111-1111-111111111111}"/>
+            <Channel>Security</Channel>
+            <Computer>ws-01.demo.example.test</Computer>
+          </System>
+          <EventData>
+            <Data Name="LogonType">3</Data>
+            <Data Name="TargetUserName">alice</Data>
+            <Data Name="TargetDomainName">DEMO</Data>
+            <Data Name="IpAddress">192.0.2.44</Data>
+          </EventData>
+        </Event>"""
+        ok = parse_windows_event_xml(sample_xml)
+        self.assertIsNone(ok.error)
+        self.assertIsNotNone(ok.parsed)
+        self.assertEqual(ok.parsed.event_record_id, "55001")
+        self.assertEqual(ok.parsed.event_data["LogonType"], "3")
+        self.assertEqual(ok.parsed.activity_id, "{11111111-1111-1111-1111-111111111111}")
+
+        xxe = "<!DOCTYPE foo [<!ENTITY xxe 'bad'>]><Event/>"
+        self.assertEqual(parse_windows_event_xml(xxe).error, "unsafe_event_original_xml")
+        oversized = "<Event>" + ("a" * MAX_WINDOWS_XML_BYTES) + "</Event>"
+        self.assertEqual(parse_windows_event_xml(oversized).error, "oversized_event_original_xml")
+        self.assertEqual(parse_windows_event_xml("<Event><broken>").error, "invalid_event_original_xml")
+        self.assertEqual(parse_windows_event_xml("<Other/>").error, "unexpected_event_original_root")
+
+    def test_windows_4624_type10_primary_vs_type3_contextual(self):
+        rdp = self.native(eid="rdp-1")
+        rec_rdp = record(1, rdp)
+        self.assertEqual(rec_rdp.auth_role, "primary_attempt")
+        self.assertEqual(rec_rdp.mechanism, "windows_rdp_logon_type_10")
+
+        net = windows("4624", eid="net-1")
+        net["winlog"] = {"event_data": {"LogonType": "3"}}
+        rec_net = record(2, net)
+        self.assertEqual(rec_net.auth_role, "contextual")
+        self.assertEqual(rec_net.mechanism, "windows_network_logon_type_3")
+
+        tl = build_auth_timelines([rec_rdp, rec_net]).timelines[0]
+        self.assertEqual(tl.primary_success_record_count, 1)
+        self.assertEqual(tl.contextual_count, 1)
+
+    def test_windows_4625_type3_does_not_infer_rdp_and_counts_7_records_sharing_activity_id(self):
+        shared_activity = "{22222222-2222-2222-2222-222222222222}"
+        records = []
+        for i in range(1, 8):
+            ts = f"2026-12-31T10:00:0{i}.000000100Z"
+            xml = (
+                '<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">'
+                "<System>"
+                '<Provider Name="Microsoft-Windows-Security-Auditing"/>'
+                "<EventID>4625</EventID>"
+                f'<TimeCreated SystemTime="{ts}"/>'
+                f"<EventRecordID>{70000 + i}</EventRecordID>"
+                f'<Correlation ActivityID="{shared_activity}"/>'
+                "<Channel>Security</Channel>"
+                "<Computer>ws-01.demo.example.test</Computer>"
+                "</System>"
+                "<EventData>"
+                '<Data Name="LogonType">3</Data>'
+                '<Data Name="TargetUserName">alice</Data>'
+                '<Data Name="TargetDomainName">DEMO</Data>'
+                '<Data Name="IpAddress">192.0.2.10</Data>'
+                "</EventData>"
+                "</Event>"
+            )
+            raw = {
+                "@timestamp": RECEIVED,
+                "event": {"original": xml},
+                "wazuh": {
+                    "agent": {"name": "collector"},
+                    "rule": {"title": "Synthetic 4625"},
+                    "integration": {"name": "windows"},
+                },
+            }
+            rec = record(i, raw)
+            self.assertEqual(rec.auth_role, "primary_attempt")
+            self.assertEqual(rec.logon_type, "3")
+            self.assertEqual(rec.mechanism, "windows_network_failure_type_3")
+            self.assertNotIn("rdp", rec.mechanism)
+            self.assertEqual(rec.activity_id, shared_activity)
+            self.assertEqual(rec.event_identity_basis, "windows_record")
+            records.append(rec)
+
+        tl = build_auth_timelines(records).timelines[0]
+        # Six reported password submissions produced seven distinct records.
+        self.assertEqual(tl.primary_failure_record_count, 7)
+        self.assertFalse(any(e.countable_for_threshold for e in tl.entries))
+
+    def test_upn_and_netbios_stay_separate_without_verified_account_alias(self):
+        upn_raw = windows(eid="upn-1")
+        upn_raw["user"]["target"] = {"name": "alice@demo.example.test"}
+        netbios_raw = windows(eid="nb-1")
+        netbios_raw["user"]["target"] = {"name": "DEMO\\alice"}
+
+        # Without verified mapping, representations stay separate.
+        unmapped_tl = build_auth_timelines([record(1, upn_raw), record(2, netbios_raw)])
+        self.assertEqual(len(unmapped_tl.timelines), 2)
+
+        upn_raw["winlog"] = {"event_data": {"TargetUserName": "DEMO\\alice"}}
+        self.assertEqual(record(1, upn_raw).target_account.status, "conflicting")
+
+    def test_linux_success_five_failures_with_pam_companions_then_success(self):
+        def ssh_event(idx, ts, action, outcome, *, pam=False):
+            raw = ssh(user="alice", eid=f"lin-{idx}")
+            raw["event"] = {
+                "category": ["authentication"],
+                "action": action,
+                "outcome": outcome,
+                "start": ts,
+            }
+            raw["process"] = {"name": "pam_unix" if pam else "sshd"}
+            if pam:
+                raw["event"]["original"] = "sshd[42]: pam_unix(sshd:auth): authentication failure; uid=0 euid=0 rhost=192.0.2.10 user=alice"
+            else:
+                verb = "Accepted" if outcome == "success" else "Failed"
+                raw["event"]["original"] = f"sshd[42]: {verb} password for alice from 192.0.2.10 port 50000 ssh2"
+            return record(idx, raw)
+
+        events = [
+            ssh_event(1, "2026-12-31T10:00:00.000000000Z", "accepted-password", "success"),
+        ]
+        for n in range(1, 6):
+            ts_fail = f"2026-12-31T10:00:{n:02d}.000000100Z"
+            ts_pam = f"2026-12-31T10:00:{n:02d}.000000050Z"
+            events.append(ssh_event(10 + n, ts_fail, "failed-password", "failure"))
+            events.append(ssh_event(20 + n, ts_pam, "pam_authenticate", "failure", pam=True))
+        events.append(
+            ssh_event(30, "2026-12-31T10:00:10.000000000Z", "accepted-password", "success")
+        )
+
+        tl = build_auth_timelines(events).timelines[0]
+        self.assertEqual(tl.primary_failure_record_count, 5)
+        self.assertEqual(tl.companion_count, 5)
+        self.assertEqual(tl.primary_success_record_count, 2)
+        self.assertFalse(any(entry.countable_for_threshold for entry in tl.entries))
+
+        # Verify ordering: initial success at t=0 cannot satisfy failure-followed-by-success.
+        primary = [e for e in tl.entries if e.auth_role == "primary_attempt"]
+        self.assertEqual(primary[0].outcome, "success")
+        self.assertEqual([e.outcome for e in primary[1:6]], ["failure"] * 5)
+        self.assertEqual(primary[6].outcome, "success")
+        # Confirm no success before the 5th failure counts as a post-failure success.
+        fifth_failure_time = primary[5].event_time_utc_nanos
+        prior_successes = [e for e in primary if e.outcome == "success" and e.event_time_utc_nanos <= fifth_failure_time]
+        after_successes = [e for e in primary if e.outcome == "success" and e.event_time_utc_nanos > fifth_failure_time]
+        self.assertEqual(len(prior_successes), 1)
+        self.assertEqual(len(after_successes), 1)
+        self.assertEqual(after_successes[0].supporting_alert_ids, (30,))
+
+    def test_pam_user_id_never_substitutes_for_target_account(self):
+        raw = ssh(user=None, eid="pam-uid-0")
+        raw["event"].update({"action": "pam_authenticate", "outcome": "failure", "original":
+                             "sshd[42]: pam_unix(sshd:auth): authentication failure; uid=0 euid=0 ruser=root rhost=192.0.2.10"})
+        raw["process"] = {"name": "pam_unix"}
+        raw["user"] = {"id": "0", "name": "root", "target": {"name": "root"}}
+        rec = record(1, raw)
+        self.assertEqual(rec.auth_role, "companion")
+        self.assertEqual(rec.target_account.status, "missing")
+        self.assertIsNone(rec.target_account.value)
+
+    def test_excludes_logout_sudo_session_open_and_connection_reset(self):
+        for action in ("logout", "logoff", "sudo", "session-open", "session-opened", "connection-reset"):
+            with self.subTest(action=action):
+                raw = ssh(eid=f"excl-{action}")
+                raw["event"]["action"] = action
+                rec = record(1, raw)
+                self.assertFalse(rec.is_auth_event)
+                self.assertEqual(rec.auth_role, "excluded")
+                self.assertEqual(rec.outcome, "unknown")
+
+        logoff = windows("4634", eid="win-logoff")
+        rec_logoff = record(2, logoff)
+        self.assertFalse(rec_logoff.is_auth_event)
+        self.assertEqual(rec_logoff.auth_role, "excluded")
+
+    def test_xml_rejects_foreign_namespaces_duplicates_and_resource_edges(self):
+        from app.services.windows_xml import MAX_VALUE_CHARS, MAX_WINDOWS_XML_BYTES, parse_windows_event_xml
+
+        ns = "http://schemas.microsoft.com/win/2004/08/events/event"
+        self.assertEqual(parse_windows_event_xml(
+            f'<w:Event xmlns:w="{ns}"><w:System><w:EventID>4625</w:EventID></w:System></w:Event>'
+        ).parsed.event_id, "4625")
+        malformed = [
+            '<Event xmlns="urn:other"><System/></Event>',
+            f'<Event xmlns="{ns}"><System xmlns=""><EventID>4625</EventID></System></Event>',
+            '<Event><System xmlns="urn:other"/><System/></Event>',
+            "<Event><System/><System/></Event>",
+            "<Event><System><EventID>4625</EventID><EventID>4624</EventID></System></Event>",
+            '<Event><System/><EventData><Data Name="TargetUserName"/><Data Name="targetusername">a</Data></EventData></Event>',
+            "<Event><System><EventID>4625<Extra/>4624</EventID></System></Event>",
+            f"<Event><System><Computer>{'x' * (MAX_VALUE_CHARS + 1)}</Computer></System></Event>",
+            "<Event><System/>" + "<N>" * 17 + "</N>" * 17 + "</Event>",
+            "<Event><System/><RenderingInfo>" + "<N/>" * 256 + "</RenderingInfo></Event>",
+            " " * (MAX_WINDOWS_XML_BYTES + 1),
+            "é" * (MAX_WINDOWS_XML_BYTES // 2 + 1),
+            "\ud800",
+            "<?xml version='1.0' encoding='unknown'?><Event><System/></Event>",
+            '<!DOCTYPE Event SYSTEM "https://example.test/event.dtd"><Event><System/></Event>',
+        ]
+        for index, payload in enumerate(malformed):
+            with self.subTest(case=index):
+                result = parse_windows_event_xml(payload)
+                self.assertIsNotNone(result.error)
+                self.assertIsNone(result.parsed)
+
+    def test_native_time_reconciles_millisecond_truncation_only_and_filters_exactly(self):
+        native = "2026-12-31T10:00:00.123456700Z"
+        raw = self.native(ts=native)
+        del raw["winlog"]["time_created"]
+        raw["event"]["original"] = f'<Event><System><TimeCreated SystemTime="{native}"/></System></Event>'
+        raw["event"]["start"] = "2026-12-31T11:00:00.123+01:00"
+        parsed = record(1, raw)
+        self.assertEqual(parsed.event_time_utc_nanos, native)
+        self.assertEqual(parsed.event_time_source, "event.original:SystemTime")
+        coarse = windows("4624", time="2026-12-31T10:00:00.123Z")
+        grouped = build_auth_timelines([parsed, record(2, coarse)], window=(
+            "2026-12-31T10:00:00.123400000Z", "2026-12-31T10:00:00.123500000Z",
+        ))
+        self.assertEqual(grouped.timelines[0].entries[0].supporting_alert_ids, (1, 2))
+        self.assertEqual(grouped.timelines[0].entries[0].event_time_utc_nanos, native)
+        for conflicting in ("2026-12-31T10:00:00.124Z", "2026-12-31T10:00:00.123000001Z"):
+            raw["event"]["start"] = conflicting
+            rec = record(1, raw)
+            self.assertIsNone(rec.event_time_utc_nanos)
+            self.assertIn("conflicting_event_timestamps", rec.issues)
+
+    def test_native_aliases_deduplicate_copies_and_quarantine_conflicting_native_keys(self):
+        raw = self.native()
+        copy = deepcopy(raw)
+        copy["wazuh"]["event"]["id"] = "a-second-received-log"
+        entries = build_auth_timelines([record(2, copy), record(1, raw)]).timelines[0].entries
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(entries[0].supporting_alert_ids, (1, 2))
+        self.assertEqual(entries[0].auth_role, "primary_attempt")
+        copy["wazuh"]["event"]["id"] = "one"
+        copy["winlog"]["record_id"] += 1
+        result = build_auth_timelines([record(1, raw), record(2, copy)])
+        self.assertEqual(result.timelines, ())
+        self.assertEqual(result.excluded_groups[0].reason, "conflicting_event_identity")
+
+    def test_xml_conflicts_and_malformed_xml_do_not_promote_normalized_event(self):
+        raw = self.native()
+        raw["event"]["original"] = "<Event><System><EventID>4625</EventID></System></Event>"
+        conflict = record(1, raw)
+        self.assertEqual(conflict.outcome, "unknown")
+        self.assertIn("conflicting_windows_event_code", conflict.issues)
+        raw["event"]["original"] = "<Event><System>"
+        self.assertEqual(record(2, raw).auth_role, "ambiguous")
+        raw["event"]["original"] = '<Event><System/><EventData><Data Name="LogonType">3</Data></EventData></Event>'
+        self.assertIn("logon_type_conflicting", record(3, raw).issues)
+        raw["event"]["original"] = '<Event><System><EventRecordID>23</EventRecordID></System></Event>'
+        self.assertEqual(record(4, raw).event_identity_status, "conflicting")
+
+    def test_sids_split_reused_names_and_do_not_resolve_unqualified_accounts(self):
+        a = self.native(eid="a")
+        b = self.native(eid="b")
+        b["winlog"]["record_id"] = 23
+        a["user"]["target"]["id"] = "S-1-5-21-100-200-300-1001"
+        b["user"]["target"]["id"] = "S-1-5-21-100-200-300-1002"
+        self.assertEqual(len(build_auth_timelines([record(1, a), record(2, b)]).timelines), 2)
+        a["winlog"]["event_data"]["TargetUserSid"] = b["user"]["target"]["id"]
+        self.assertIn("target_sid_conflicting", record(1, a).issues)
+        del b["user"]["target"]["domain"]
+        self.assertIsNone(record(2, b).target_account.value)
+
+    def test_linux_original_structure_pid_and_outcome_cross_checks(self):
+        line = "Jan  2 01:02:03 linux.example.test sshd[42]: Failed password for invalid user Alice from 192.0.2.10 port 50000 ssh2 [preauth]"
+        raw = ssh()
+        raw["event"].update({"action": "failed-password", "original": line})
+        raw["process"] = {"name": "sshd", "pid": 42}
+        rec = record(1, raw)
+        self.assertEqual((rec.auth_role, rec.target_account.value, rec.process_pid, rec.client_port), ("primary_attempt", "Alice", "42", 50000))
+        for path, value, issue in (
+            ("process", {"name": "sshd", "pid": 41}, "conflicting_linux_pid"),
+            ("process", {"name": "cron", "pid": 42}, "conflicting_linux_process"),
+            ("source", {"ip": "192.0.2.55"}, "source_ip_conflicting"),
+            ("user", {"name": "alice"}, "target_account_conflicting"),
+        ):
+            corrupted = deepcopy(raw)
+            corrupted[path] = value
+            rec = record(2, corrupted)
+            self.assertEqual(rec.auth_role, "ambiguous")
+            self.assertIn(issue, rec.issues)
+        raw["event"]["outcome"] = "success"
+        self.assertIn("conflicting_outcome", record(3, raw).issues)
+        for text in (None, "audit note: Failed password for Alice from 192.0.2.10 port 50000 ssh2",
+                     "sshd[42]: Failed publickey for Alice from 192.0.2.10 port 50000 ssh2"):
+            raw["event"]["original"] = text
+            self.assertNotEqual(record(4, raw).auth_role, "primary_attempt")
+
+    def test_original_lifecycle_and_pam_duplicate_keys_override_optimistic_metadata(self):
+        raw = ssh()
+        raw["event"]["action"] = "failed-password"
+        for message in ("sshd[42]: Connection closed by authenticating user Alice 192.0.2.10 port 50000 [preauth]",
+                        "sshd[42]: pam_unix(sshd:session): session opened for user Alice(uid=1000)",
+                        "pam_unix(sudo:auth): authentication failure; uid=0 user=Alice"):
+            raw["event"]["original"] = message
+            self.assertEqual(record(1, raw).auth_role, "excluded")
+        raw["event"]["original"] = "sshd[42]: pam_unix(sshd:auth): authentication failure; user=Alice user=other"
+        self.assertIn("invalid_pam_fields", record(2, raw).issues)

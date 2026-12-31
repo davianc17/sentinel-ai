@@ -1,6 +1,6 @@
 # Sentinel AI coding-agent handoff
 
-**Snapshot:** December 31, 2026 · `refactor/engineering-quality` · deterministic correlation foundation reviewed. This checkpoint builds on `19c72ef`. The operator validated Wazuh ingestion at `e5e8857`.
+**Snapshot:** December 31, 2026 · `refactor/engineering-quality` · Authentication classification review complete. This checkpoint builds on `43de256`.
 
 Read [AGENTS.md](../AGENTS.md) for canonical instructions, architectural decisions, verified progress, and the roadmap. Use [benchmarks.md](benchmarks.md) for quantitative results and reproduction details, and [developer-guide.md](developer-guide.md) for a student-oriented walkthrough of the live codebase.
 
@@ -11,7 +11,7 @@ Read [AGENTS.md](../AGENTS.md) for canonical instructions, architectural decisio
 | 1. Repository audit | Complete |
 | 2. Reliable manual telemetry ingestion | Implemented and verified locally. Manual Wazuh JSON import validates size and batch limits, preserves evidence and origin, and deduplicates within a source namespace. Alert browsing uses a keyset cursor and the dashboard uses aggregate queries. |
 | 3. Read-only Wazuh ingestion | Bounded live trial accepted on Wazuh 5.0.0 / OpenSearch 3.6.0. An operator imported 40 findings, replayed the same window with 40 duplicates and zero new rows, and checked the dashboard. A read-only SQLite check confirmed operational origin, uniqueness, completed checkpoint, and integrity. See the [acceptance record](wazuh-live-acceptance.md). |
-| 4. SOC investigation and AI quality | Analyst review and Phase 4B/4C are verified offline. Correlation Milestone 1 provides read-only authentication evidence extraction and timelines. Attempt mapping, deterministic rules, and real-model evaluation remain open. See the [foundation review](correlation-foundation.md). |
+| 4. SOC investigation and AI quality | Analyst review and Phase 4B/4C are verified offline. Correlation Milestones 1 and 1B provide read-only authentication extraction, record classifications, and timelines. Attempt mapping, occurrence-window coverage, deterministic rules, and real-model evaluation remain open. See the [foundation review](correlation-foundation.md). |
 | 5. Shared deployment and release | Pending. The repository defines CI jobs for both stacks. Clean installs and shared deployment were outside the local verification run. |
 
 ## Branch history before this checkpoint
@@ -66,7 +66,23 @@ The pre-trial work on `refactor/engineering-quality` preserved `main` at `67f89c
   [operator procedure](wazuh-connector.md#operator-controlled-bounded-live-ingestion-procedure).
   No live Indexer call or permission change was performed.
 
-## Latest verification
+## Latest verification (December 31, 2026 — Auth classification layer)
+
+The review hardened Windows XML parsing, compared native and normalized
+evidence, separated account representations, and required structured
+original Linux messages for primary and companion classification. Record
+counters remain observational. The [authentication validation record](authentication-validation.md)
+distinguishes reported lab counts from synthetic checks. No live Indexer
+call or operational database access was needed.
+
+From `backend`, the project virtual environment passed `python -B -m unittest
+discover -q` (83 tests, 30 correlation), `python -B test_normalizer.py` (4/4),
+and `python -B -m pip check` with temporary SQLite. The suite still reports
+the existing Starlette TestClient deprecation warning. `git diff --check`
+passed. This checkpoint covers the authentication services, XML parser,
+regression tests, validation and foundation documents, and this handoff.
+
+## Previous verification (December 31, 2026)
 
 The correlation foundation review passed `python -B -m unittest discover -q`
 (69 tests, including 16 correlation tests), `python -B test_normalizer.py`

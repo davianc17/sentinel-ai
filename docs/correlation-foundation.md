@@ -48,3 +48,19 @@ From `backend`, run `python -B -m unittest discover -q`, `python -B test_normali
 All 69 backend tests passed on the review working tree at `19c72ef`, including 16 correlation tests. All four normalization fixtures, the dependency check, and CLI help also passed. Starlette still reports the existing TestClient transport deprecation.
 
 This foundation is ready for further mapping and evaluator design. Before implementing deterministic attempt-based rules, define a source-specific attempt key or a verified terminal-event policy, then validate it with labeled multi-record, retry, and delayed-delivery sequences. Until there is an occurrence-time index or a validated lateness bound, a capped source scan cannot certify completeness for a requested window. Different representations of one log may remain separate when they do not provide the same identity basis. Keep rules disabled for incomplete coverage and unverified mappings.
+
+## Independent authentication classification review
+
+Reviewed uncommitted changes on `refactor/engineering-quality` over `43de256`.
+
+| Severity | Confirmed defect | Correction |
+|---|---|---|
+| High | The XML parser accepted ambiguous namespaces, silently picked duplicate values, and truncated identity fields. | Cap UTF-8 input at 64 KiB, depth at 16, elements at 256, named-data slots at 64, and consumed field values at 512 characters. Reject ambiguous structure, wrong namespaces, DTDs, and malformed values. No unbounded or external XML input is resolved. [Python XML parser documentation](https://docs.python.org/3.12/library/pyexpat.html) |
+| High | A normalized event code could override contradictory XML. Receipt-derived or rounded occurrence values could split one record or conceal a disagreement. | Compare both code sources. Use native occurrence time in Windows record identity. Reconcile exact millisecond truncation only. Use explicit underlying-event aliases to group copies and hold conflicting native keys outside the timeline. |
+| High | A domain alias could collapse unrelated UPN and NetBIOS names. | Remove inferred aliases. Preserve qualified names, host scope, and validated SIDs. Keep unresolved or conflicting identities out of grouped primary records. |
+| High | Linux action labels and PAM substrings could promote unrelated records or attribute an actor UID to the target. | Require original message structure and cross-check normalized evidence. Keep PAM companion records separate and exclude lifecycle forms. PID and port remain context without an attempt pairing. |
+| Medium | Counters could be mistaken for distinct attempt totals, and grouped records could hide a role or process disagreement. | Expose primary **record** counters, keep role and mechanism conflicts ambiguous, and retain the supporting findings. Threshold eligibility remains disabled. |
+
+The [authentication validation record](authentication-validation.md) separates reported lab counts, checked behavior, and remaining prerequisites. Six reported Windows submissions yielded seven failure records. Five reported SSH failures yielded ten Wazuh findings. The offline tests exercise a synthetic seven-record Windows sequence and a synthetic SSH/password/PAM sequence. They do not reconstruct or label the operator's data.
+
+**Offline verification:** 83 backend tests passed, including 30 correlation tests. All four normalizer fixtures and dependency checks passed. The existing Starlette TestClient deprecation warning remains. Both rules stay deferred until attempt identity and occurrence-window coverage have been validated.
