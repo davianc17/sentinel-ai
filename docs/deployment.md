@@ -4,7 +4,11 @@
 
 ## Local Docker Compose Deployment
 
-> **Host blocker noted (December 31, 2026):** Docker was not installed on the development host during the v1.0 release cycle, so container builds and Compose runtime verification were not executed locally. Container definitions are validated in GitHub Actions (`.github/workflows/ci.yml`).
+> **Verified locally (December 31, 2026):** Validated on Docker Desktop (Engine 29.10.2, Compose 5.8.1, WSL 2 Linux backend, `desktop-linux` context) using an isolated Compose project (`sentinel-v1-accept`) and fresh synthetic database volume.
+> - **Backend image:** `255 MB` disk usage (`60.4 MB` content), non-root `sentinel` (`uid=10001`), `512 MiB` memory / `1.0` CPU limit, bound to `127.0.0.1:8000->8000/tcp`, healthy.
+> - **Frontend image:** `74.7 MB` disk usage (`21.2 MB` content), unprivileged `nginx` (`uid=101`), `256 MiB` memory / `0.5` CPU limit, bound to `127.0.0.1:5173->8080/tcp`, healthy.
+> - **Build context hygiene:** Subdirectory `backend/.dockerignore` and `frontend/.dockerignore` keep contexts tiny (`2.97 kB` backend, `1.52 kB` frontend) with zero `.db`, `.env*`, `.pem`, or `.key` files baked into either image.
+> - **Verified persistence & backup/restore:** Analyst reviews persisted across `docker compose up -d --force-recreate backend`, SQLite auto-migrated `v7 -> v8` cleanly on startup, and backup/restore matched SHA-256 `5d5779740806dfd75f2e0dc405e1949175c6e9f61668721d3c3066c8595661d8` bit-for-bit.
 
 ### Prerequisites
 - Docker Engine / Docker Desktop with Compose v2.

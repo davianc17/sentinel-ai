@@ -1,0 +1,13 @@
+.env
+data/
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+*.db
+*.sqlite
+*.sqlite3
+*.pem
+*.key
+*.log
+evaluation_results_local.json
