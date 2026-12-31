@@ -8,54 +8,19 @@ import {
   ChevronRight,
 } from 'lucide-react'
 import { api } from '../services/api'
-import type { Alert } from '../types/security'
-
-function detectPlatform(findings: Alert[]): string {
-  const windows = findings.some(alert => {
-    const integration = (alert.integration || '').toLowerCase()
-
-    return (
-      integration === 'windows' ||
-      integration.startsWith('windows-') ||
-      integration === 'sysmon'
-    )
-  })
-
-  const linux = findings.some(alert => {
-    const integration = (alert.integration || '').toLowerCase()
-    const message = (alert.message || '').toLowerCase()
-
-    return (
-      integration === 'linux' ||
-      integration.startsWith('linux-') ||
-      (
-        integration === 'system-auth' &&
-        (
-          message.includes('sshd') ||
-          message.includes('ssh2')
-        )
-      )
-    )
-  })
-
-  if (windows && linux) return 'Mixed evidence'
-  if (windows) return 'Windows'
-  if (linux) return 'Linux'
-
-  return 'Unknown'
-}
+import type { AssetsResponse } from '../types/security'
 
 export default function Assets() {
-  const [alerts, setAlerts] = useState<Alert[]>([])
+  const [summary, setSummary] = useState<AssetsResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
   useEffect(() => {
     let active = true
 
-    api.getAlerts()
+    api.getAssets()
       .then(data => {
-        if (active) setAlerts(data)
+        if (active) setSummary(data)
       })
       .catch(err => {
         if (active) {
@@ -75,32 +40,7 @@ export default function Assets() {
     }
   }, [])
 
-  const assets = Array.from(
-    new Set(alerts.map(alert => alert.agent_name))
-  ).map(name => {
-    const findings = alerts.filter(
-      alert => alert.agent_name === name
-    )
-
-    const latest = [...findings].sort(
-      (a, b) =>
-        new Date(b.timestamp).getTime() -
-        new Date(a.timestamp).getTime()
-    )[0]
-
-    return {
-      name,
-      hostname: latest.hostname,
-      platform: detectPlatform(findings),
-      total: findings.length,
-      high: findings.filter(
-        alert =>
-          alert.severity === 'high' ||
-          alert.severity === 'critical'
-      ).length,
-      latest,
-    }
-  })
+  const assets = summary?.items ?? []
 
   return (
     <div className="space-y-6">
@@ -128,17 +68,17 @@ export default function Assets() {
         {[
           {
             label: 'Observed Assets',
-            value: assets.length,
+            value: summary?.total_assets ?? 0,
             icon: Monitor,
           },
           {
             label: 'Security Findings',
-            value: alerts.length,
+            value: summary?.total_findings ?? 0,
             icon: Activity,
           },
           {
             label: 'Assets with High-Risk Findings',
-            value: assets.filter(asset => asset.high > 0).length,
+            value: summary?.assets_with_high_risk ?? 0,
             icon: ShieldAlert,
           },
         ].map(metric => (
@@ -237,17 +177,17 @@ export default function Assets() {
               </p>
 
               <p className="mt-2 text-sm text-slate-200">
-                {asset.latest.title}
+                {asset.latest_title}
               </p>
 
               <p className="mt-1 text-xs text-slate-500">
-                {new Date(
-                  asset.latest.timestamp
-                ).toLocaleString()}
+                {asset.latest_normalized_timestamp
+                  ? new Date(asset.latest_timestamp).toLocaleString()
+                  : 'Unknown'}
               </p>
 
               <Link
-                to={`/alerts/${asset.latest.id}`}
+                to={`/alerts/${asset.latest_alert_id}`}
                 className="mt-4 flex items-center gap-1 text-sm text-cyan-400 hover:text-cyan-300"
               >
                 Investigate latest finding

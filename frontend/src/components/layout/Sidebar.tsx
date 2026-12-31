@@ -4,21 +4,60 @@ import {
   LayoutDashboard,
   ShieldAlert,
   Search,
+  GitMerge,
   Server,
   Settings,
   Cpu,
 } from 'lucide-react'
+import { useEffect, useState } from 'react'
 import { NavLink } from 'react-router-dom'
+import { api } from '../../services/api'
+import type { AIHealthResponse } from '../../types/security'
 
 const navigation = [
   { name: 'Overview', path: '/', icon: LayoutDashboard },
   { name: 'Alerts', path: '/alerts', icon: ShieldAlert },
   { name: 'Investigations', path: '/investigations', icon: Search },
+  { name: 'Correlations', path: '/correlations', icon: GitMerge },
   { name: 'Assets', path: '/assets', icon: Server },
   { name: 'Settings', path: '/settings', icon: Settings },
 ]
 
 export default function Sidebar() {
+  const [aiHealth, setAIHealth] = useState<AIHealthResponse | null>(null)
+  const [loadingAI, setLoadingAI] = useState(true)
+
+  useEffect(() => {
+    let active = true
+
+    api.getAIHealth()
+      .then(status => {
+        if (active) setAIHealth(status)
+      })
+      .catch(() => {
+        if (active) setAIHealth(null)
+      })
+      .finally(() => {
+        if (active) setLoadingAI(false)
+      })
+
+    return () => {
+      active = false
+    }
+  }, [])
+
+  const engineLabel = loadingAI
+    ? 'Checking local AI...'
+    : aiHealth
+      ? `${aiHealth.provider} · ${aiHealth.model}`
+      : 'AI status unavailable'
+
+  const statusLabel = loadingAI
+    ? 'Checking availability'
+    : aiHealth
+      ? aiHealth.status.replaceAll('_', ' ')
+      : 'Unavailable'
+
   return (
     <aside className="fixed inset-y-0 left-0 flex w-64 flex-col border-r border-slate-800 bg-[#0d1524]">
       <div className="flex items-center gap-3 px-6 py-7">
@@ -65,11 +104,11 @@ export default function Sidebar() {
           <Cpu size={16} className="text-cyan-400" />
           Local AI Engine
         </div>
-        <p className="mt-2 text-xs text-slate-400">
-          Ollama · Qwen3 8B
+        <p className="mt-2 break-words text-xs capitalize text-slate-400">
+          {engineLabel}
         </p>
-        <p className="mt-1 text-xs text-slate-500">
-          Local inference configured
+        <p className="mt-1 text-xs capitalize text-slate-500">
+          {statusLabel}
         </p>
       </div>
 

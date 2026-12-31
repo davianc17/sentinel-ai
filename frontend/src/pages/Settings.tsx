@@ -13,7 +13,9 @@ import type {
   HealthResponse,
   ImportResponse,
   TelemetryOrigin,
+  WazuhSourceStatus,
 } from '../types/security'
+import { formatReadableUtc } from '../utils/labels'
 
 export default function Settings() {
   const [health, setHealth] =
@@ -21,6 +23,9 @@ export default function Settings() {
 
   const [aiHealth, setAIHealth] =
     useState<AIHealthResponse | null>(null)
+
+  const [wazuhSources, setWazuhSources] =
+    useState<WazuhSourceStatus[] | null>(null)
 
   const [files, setFiles] = useState<File[]>([])
   const [origin, setOrigin] = useState<TelemetryOrigin>('unknown')
@@ -35,9 +40,10 @@ export default function Settings() {
 
   async function refreshHealth() {
 
-    const [backend, ai] = await Promise.allSettled([
+    const [backend, ai, sources] = await Promise.allSettled([
       api.getHealth(),
       api.getAIHealth(),
+      api.getWazuhSources(),
     ])
 
     setHealthError('')
@@ -48,6 +54,8 @@ export default function Settings() {
     if (ai.status === 'fulfilled') {
       setAIHealth(ai.value)
     }
+
+    setWazuhSources(sources.status === 'fulfilled' ? sources.value : null)
 
     if (
       backend.status === 'rejected' ||
@@ -311,7 +319,7 @@ export default function Settings() {
                   key={`${file.name}-${index}`}
                   className="text-xs text-slate-400"
                 >
-                  {file.name} Â·
+                  {file.name} ·
                   {' '}{(file.size / 1024).toFixed(1)} KB
                 </p>
               ))}
@@ -383,6 +391,51 @@ export default function Settings() {
               <p key={index} className="text-xs text-red-400">
                 {error}
               </p>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <section className="rounded-xl border border-slate-800 bg-[#0d1524] p-6">
+        <h3 className="flex items-center gap-3 font-semibold text-white">
+          <Database size={22} className="text-cyan-400" />
+          Persisted Wazuh Connector State (Read-Only)
+        </h3>
+        <p className="mt-2 text-xs text-slate-400">
+          Shows locally stored checkpoint metadata only. Does not initiate live Wazuh requests or expose credentials.
+          Connector freshness reflects completed polls, not endpoint connectivity or complete telemetry.
+        </p>
+        {loading ? (
+          <p className="mt-4 text-sm text-slate-400">Loading locally stored checkpoints…</p>
+        ) : wazuhSources === null ? (
+          <p className="mt-4 text-sm text-red-400">Unable to load connector checkpoints.</p>
+        ) : wazuhSources.length === 0 ? (
+          <p className="mt-4 text-sm text-slate-400">No persisted Wazuh connector checkpoints in this database.</p>
+        ) : (
+          <div className="mt-4 space-y-3">
+            {wazuhSources.map(src => (
+              <div key={src.source_key} className="rounded-lg border border-slate-800 bg-[#080e19] p-4 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="font-mono text-sm text-cyan-400">{src.source_key}</span>
+                  <span className={src.window_in_progress ? 'text-amber-400' : 'text-slate-300'}>
+                    {src.window_in_progress ? 'Incomplete window saved' : src.completed_until ? 'Completed window saved' : 'No completed window'}
+                  </span>
+                </div>
+                <dl className="mt-3 grid gap-2 sm:grid-cols-3 text-slate-300">
+                  <div>
+                    <dt className="text-slate-400">Completed until</dt>
+                    <dd className="mt-0.5 font-mono">{formatReadableUtc(src.completed_until)}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-slate-400">Last success</dt>
+                    <dd className="mt-0.5 font-mono">{formatReadableUtc(src.last_success_at)}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-slate-400">Newest finding</dt>
+                    <dd className="mt-0.5 font-mono">{formatReadableUtc(src.newest_finding_at)}</dd>
+                  </div>
+                </dl>
+              </div>
             ))}
           </div>
         )}

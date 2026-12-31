@@ -7,8 +7,15 @@ import type {
   AIHealthResponse,
   ImportResponse,
   AlertPage,
+  AssetsResponse,
+  CorrelationAssessment,
+  CorrelationCaseDetail,
+  CorrelationCasePage,
+  CorrelationCaseSummary,
   DashboardSummary,
+  InvestigationPage,
   TelemetryOrigin,
+  WazuhSourceStatus,
 } from '../types/security'
 
 async function request<T>(
@@ -38,6 +45,25 @@ export const api = {
     request<AIHealthResponse>('/health/ai'),
 
   getDashboard: () => request<DashboardSummary>('/api/dashboard'),
+
+  getWazuhSources: () => request<WazuhSourceStatus[]>('/api/wazuh-sources'),
+
+  getAssets: () => request<AssetsResponse>('/api/assets'),
+
+  getInvestigationsPage: (
+    search: string,
+    cursor: number | null,
+    signal: AbortSignal
+  ) => {
+    const params = new URLSearchParams()
+    if (search.trim()) params.set('search', search.trim())
+    if (cursor !== null) params.set('cursor', String(cursor))
+    const query = params.toString()
+    return request<InvestigationPage>(
+      `/api/investigations-page${query ? `?${query}` : ''}`,
+      { signal }
+    )
+  },
 
   getAlertAgents: () => request<string[]>('/api/alert-agents'),
 
@@ -99,5 +125,44 @@ export const api = {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(review),
+    }),
+
+  getCorrelationCases: (
+    filters: Record<string, string>,
+    cursor: number | null,
+    signal: AbortSignal
+  ) => {
+    const params = new URLSearchParams()
+    for (const [key, value] of Object.entries(filters)) {
+      if (value) params.set(key, value)
+    }
+    if (cursor !== null) params.set('cursor', String(cursor))
+    const query = params.toString()
+    return request<CorrelationCasePage>(
+      `/api/correlation-cases${query ? `?${query}` : ''}`,
+      { signal }
+    )
+  },
+
+  getCorrelationCase: (id: number, signal: AbortSignal) =>
+    request<CorrelationCaseDetail>(`/api/correlation-cases/${id}`, { signal }),
+
+  updateCorrelationCaseReview: (
+    id: number,
+    review: { analyst_disposition: string; analyst_notes: string }
+  ) =>
+    request<CorrelationCaseSummary>(`/api/correlation-cases/${id}/review`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(review),
+    }),
+
+  getCorrelationAssessments: (id: number, signal: AbortSignal) =>
+    request<CorrelationAssessment[]>(`/api/correlation-cases/${id}/assessments`, { signal }),
+
+  analyzeCorrelationCase: (id: number, signal: AbortSignal) =>
+    request<CorrelationAssessment>(`/api/correlation-cases/${id}/analyze`, {
+      method: 'POST',
+      signal,
     }),
 }

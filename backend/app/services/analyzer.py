@@ -1,25 +1,27 @@
 import asyncio
 import json
-import os
+import socket
 import time
 from datetime import datetime, timezone
-from ipaddress import ip_address
-from pathlib import Path
+from ipaddress import ip_address, ip_network
 from urllib.parse import urlsplit
 
 import httpx
-from dotenv import load_dotenv
 
+from app.config import load_settings
 from app.models import Alert
 from app.schemas import AnalysisResponse, EvidenceItem, StructuredAlertAnalysis
 
 
-load_dotenv(Path(__file__).resolve().parents[2] / ".env")
+_settings = load_settings()
 
-AI_PROVIDER = os.getenv("AI_PROVIDER", "ollama")
-OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434")
-OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen3:8b")
-OLLAMA_TIMEOUT = os.getenv("OLLAMA_TIMEOUT", "180")
+AI_PROVIDER = _settings.ai_provider
+OLLAMA_BASE_URL = _settings.ollama_base_url
+OLLAMA_MODEL = _settings.ollama_model
+OLLAMA_TIMEOUT = _settings.ollama_timeout
+ALLOW_DOCKER_HOST_OLLAMA = _settings.allow_docker_host_ollama
+DOCKER_HOST_OLLAMA_HOSTNAME = "host.docker.internal"
+DOCKER_HOST_OLLAMA_PORT = 11434
 PROMPT_VERSION = "2"
 EVIDENCE_PROJECTION_VERSION = "1"
 MAX_EVIDENCE_BYTES = 8 * 1024
@@ -48,16 +50,70 @@ Keep investigation steps and recommended actions advisory. Return schema version
 """.strip()
 
 
+DOCKER_HOST_ALLOWED_NETWORKS = (
+    ip_network("127.0.0.0/8"),
+    ip_network("10.0.0.0/8"),
+    ip_network("172.16.0.0/12"),
+    ip_network("192.168.0.0/16"),
+    ip_network("::1/128"),
+    ip_network("fc00::/7"),
+)
+
+
+def _is_safe_docker_host_resolution(hostname: str, port: int) -> bool:
+    try:
+        infos = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
+    except OSError:
+        return False
+    if not infos:
+        return False
+    for info in infos:
+        raw_ip = info[4][0]
+        try:
+            addr = ip_address(raw_ip)
+        except ValueError:
+            return False
+        if not any(addr in net for net in DOCKER_HOST_ALLOWED_NETWORKS):
+            return False
+    return True
+
+
 def validate_local_ollama_url() -> None:
+    if any(char.isspace() or ord(char) < 32 for char in OLLAMA_BASE_URL):
+        raise ValueError("Invalid Ollama URL")
     url = urlsplit(OLLAMA_BASE_URL)
     try:
-        is_loopback = ip_address(url.hostname or "").is_loopback
-        valid_port = url.port != 0
+        port = url.port
     except ValueError:
-        is_loopback = valid_port = False
-    if (url.scheme not in {"http", "https"} or not is_loopback or not valid_port
-            or "@" in url.netloc or url.query or url.fragment or url.path not in {"", "/"}):
+        raise ValueError("Ollama URL must use a loopback IP address") from None
+    if (
+        url.scheme not in {"http", "https"}
+        or port == 0
+        or "@" in url.netloc
+        or "?" in OLLAMA_BASE_URL
+        or "#" in OLLAMA_BASE_URL
+        or url.path not in {"", "/"}
+    ):
         raise ValueError("Ollama URL must use a loopback IP address")
+
+    hostname = url.hostname or ""
+    try:
+        is_loopback = ip_address(hostname).is_loopback
+    except ValueError:
+        is_loopback = False
+
+    if is_loopback:
+        return
+
+    if (
+        ALLOW_DOCKER_HOST_OLLAMA
+        and hostname == DOCKER_HOST_OLLAMA_HOSTNAME
+        and port == DOCKER_HOST_OLLAMA_PORT
+        and _is_safe_docker_host_resolution(hostname, port)
+    ):
+        return
+
+    raise ValueError("Ollama URL must use a loopback IP address")
 
 
 def project_evidence(alert: Alert) -> list[EvidenceItem]:
@@ -90,13 +146,20 @@ def validate_structured_analysis(serialized: str, snapshot: list[EvidenceItem]) 
     return analysis
 
 
-async def _request_assessment(payload: dict, timeout: float, transport: httpx.AsyncBaseTransport | None) -> str:
+async def request_ollama_json(
+    method: str,
+    path: str,
+    timeout: float,
+    *,
+    payload: dict | None = None,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> dict:
     body = bytearray()
     async with asyncio.timeout(timeout), httpx.AsyncClient(
         timeout=timeout, trust_env=False, follow_redirects=False, transport=transport,
         headers={"Accept-Encoding": "identity"},
     ) as client:
-        async with client.stream("POST", f"{OLLAMA_BASE_URL.rstrip('/')}/api/generate", json=payload) as response:
+        async with client.stream(method, f"{OLLAMA_BASE_URL.rstrip('/')}{path}", json=payload) as response:
             response.raise_for_status()
             if response.headers.get("Content-Encoding", "identity").lower() != "identity":
                 raise ValueError("Unsupported model response encoding")
@@ -108,7 +171,14 @@ async def _request_assessment(payload: dict, timeout: float, transport: httpx.As
         result = json.loads(body)
     except RecursionError:
         raise ValueError("Malformed model response") from None
-    if not isinstance(result, dict) or result.get("done") is not True or result.get("done_reason") == "length":
+    if not isinstance(result, dict):
+        raise ValueError("Invalid model response")
+    return result
+
+
+async def _request_assessment(payload: dict, timeout: float, transport: httpx.AsyncBaseTransport | None) -> str:
+    result = await request_ollama_json("POST", "/api/generate", timeout, payload=payload, transport=transport)
+    if result.get("done") is not True or result.get("done_reason") == "length":
         raise ValueError("Incomplete model response")
     assessment = result.get("response")
     if not isinstance(assessment, str):

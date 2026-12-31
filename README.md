@@ -20,8 +20,13 @@ The video and screenshots show an earlier version of the interface.
 
 - Security operations dashboard with severity visualization.
 - Bounded manual Wazuh JSON import with normalized timestamps and severity, source-scoped deduplication, and retained raw evidence.
+- Read-only Wazuh ingestion with resumable PIT pagination and replay-safe checkpoints.
 - Searchable, paginated alerts with severity, asset, and origin filters.
-- Analyst dispositions and investigation notes saved per alert.
+- Analyst dispositions and investigation notes saved per alert and per correlation case.
+- Deterministic Linux SSH correlation (`CORR-001` / `CORR-002`) with persistent cases (schema v8), separate PAM companion evidence, chronological evidence timelines, and evidence-grounded AI assessments for **synthetic** cases (operational correlation and AI remain disabled pending live acceptance).
+- Read-only Wazuh connector status panel (`Settings`) showing persisted checkpoint state without exposing credentials or initiating live requests.
+- Reproducible multi-stage Dockerfiles, loopback-only `docker-compose.yml`, and [deployment guide](docs/deployment.md).
+- Real local `qwen3:8b` synthetic evaluation ([12 scenarios](docs/benchmarks.md#december-31-2026--real-local-qwen38b-correlation-evaluation-synthetic)): 12/12 schema valid, 12/12 valid evidence references, 12/12 uncertainty handling, 10/12 strict substring injection check, 6.851 s median latency.
 - Evidence-linked AI assessments with versioned snapshots, persistent investigation history, and Markdown report export.
 - Observed asset inventory, MITRE metadata from imported findings, and backend and inference health monitoring.
 
@@ -49,13 +54,13 @@ Analyst disposition and notes are recorded separately from model output. Valid c
 
 ## Architecture
 
-Manual exports support local investigation without a live SIEM connection. The optional connector has been tested offline against mocked indexer responses.
+Manual exports support local investigation without a SIEM connection. The optional CLI reads from the Wazuh Indexer and writes findings to the same SQLite schema consumed by the API.
 
 ```mermaid
 flowchart TD
     A[Wazuh JSON export] --> B[FastAPI import and normalization]
     B --> D[(SQLite)]
-    W[Wazuh indexer] -.->|Read-only HTTPS, mocked verification| C[Opt-in connector CLI]
+    W[Wazuh indexer] -.->|Read-only HTTPS with PIT| C[Opt-in connector CLI]
     C -->|Findings and checkpoints| D
     F[React analyst workspace] <-->|Alerts, analyst review, investigations| B
     B <-->|Bounded synthetic evidence and assessments| E[Loopback Ollama]
@@ -64,9 +69,9 @@ flowchart TD
 
 See [Architecture Documentation](docs/architecture.md) for additional details.
 
-### Offline Wazuh connector
+### Read-only Wazuh connector
 
-The one-shot CLI uses certificate-verified HTTPS, scoped index searches, bounded pages, retry backoff, and replay-safe SQLite checkpoints. It reports source freshness from the last completed window. There is no background poller, and live Wazuh compatibility remains pending. For configuration and deployment prerequisites, see the [connector reference](docs/wazuh-connector.md).
+The one-shot CLI uses certificate-verified HTTPS, scoped index searches, bounded pages, retry backoff, and replay-safe SQLite checkpoints. It reports source freshness from the last completed window. On December 31, 2026, an operator validated bounded ingestion against Wazuh 5.0.0 and OpenSearch 3.6.0. The first pass stored **40 operational findings** across three invocations. Replaying the same window detected **40 duplicates with zero new inserts**. A read-only SQLite check confirmed the final count, unique identities, and completed checkpoint. [Connector reference](docs/wazuh-connector.md) · [Live acceptance record](docs/wazuh-live-acceptance.md)
 
 ## Getting Started
 
@@ -166,7 +171,7 @@ The synthetic matrix exercises Windows and SSH authentication failures, file int
 ### Verified Engineering Results
 
 - The dashboard backend used **4 SQL SELECTs instead of 10,001** at 5,000 synthetic alerts, a **99.96% reduction** in a seven-run comparison against the reconstructed legacy query path.
-- **34 backend tests and all 4 normalization fixtures** passed in the milestone verification, along with `pip check`, frontend lint, both TypeScript checks, and the production build.
+- **53 backend tests, 4 normalization fixtures, and 5 frontend tests** passed in the December 31 offline verification, along with `pip check`, frontend lint, both TypeScript checks, and the production build.
 - At 5,000 seeded synthetic alerts, the in-process 100-finding import benchmark measured **43.25 ms median** and **44.83 ms p95** over 20 measured rounds after three warmups. Across 60 four-way duplicate races at three dataset sizes, each race produced one insert and three duplicate responses.
 
 The benchmark record includes raw timing samples, commands, limitations, historical results, and potential resume phrasing. [Engineering benchmarks](docs/benchmarks.md)
@@ -189,6 +194,7 @@ cd frontend
 npm.cmd run lint
 npm.cmd exec -- tsc --noEmit --incremental false -p tsconfig.app.json
 npm.cmd exec -- tsc --noEmit --incremental false -p tsconfig.node.json
+npm.cmd test
 npm.cmd run build
 ```
 
@@ -215,15 +221,14 @@ Private security evidence, local databases, environment configuration, and devel
 
 ## Limitations
 
-- Manual import is the verified ingestion workflow. Connector compatibility, mappings, and late-arrival behavior still need live verification.
+- Manual import and a bounded live Wazuh trial are verified. The connector has no background scheduler. Live PIT expiry, rollover, late arrivals, and throughput remain unmeasured. Checkpoints preserve nanoseconds, while normalized alert times use microseconds.
 - The application is intended for local development and lacks application-level authentication and authorization for shared access.
 - Model outputs are advisory. Accuracy, injection resistance, and real inference performance remain unmeasured.
 
 ## Roadmap
 
-- Verify the read-only connector against an approved self-hosted indexer.
+- Validate occurrence coverage and activation safeguards before enabling operational correlation. The current Linux SSH evaluator and case workflow are verified with synthetic fixtures. [Correlation audit](docs/correlation-foundation.md#consolidated-release-audit-over-7d23154)
 - Evaluate a real local model on synthetic findings and review semantic support and uncertainty.
-- Defer event correlation until the evidence-linked evaluation foundation is established.
 - Add shared deployment safeguards, including access control, evidence auditing, retention, and documented backup and restore.
 
 ## Author

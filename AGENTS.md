@@ -242,7 +242,7 @@ security analysis or usability.
 - Verify the HTTP workflow, migrations, and frontend checks. Add minimal CI.
 - Keep new AI analysis limited to synthetic data and loopback inference.
 
-### Milestone 3: Read-Only Wazuh Ingestion (Offline Complete, Live Verification Pending)
+### Milestone 3: Read-Only Wazuh Ingestion (Bounded Live Trial Accepted)
 
 - Confirm SIEM-01's installed versions, reachable indexer HTTPS listener,
   certificate trust, approved findings streams, and scoped read permissions
@@ -251,6 +251,9 @@ security analysis or usability.
   bounded pages, replay-safe checkpoints, retry backoff, and source freshness.
 - Validate against mocked responses and sanitized exports. Obtain separate
   approval for live checks. Lab infrastructure remains developer-managed.
+- The December 31 operator trial met the bounded ingestion and replay
+  criteria on Wazuh 5.0.0 / OpenSearch 3.6.0. See the
+  [live acceptance record](docs/wazuh-live-acceptance.md) for verified scope.
 
 ### Milestone 4: SOC Investigation and AI Quality (4B/4C Verified Offline)
 
@@ -424,9 +427,9 @@ new results, corrections, or a revised methodology.
   a fixed snapshot during imports.
 - The local application still lacks authentication and production deployment
   configuration. Semantic AI evaluation with a real local model remains open.
-- The Milestone 3 offline connector is verified with mocks. Continue using
-  manual exports until the SIEM-01 route, TLS identity, findings scope,
-  mappings, and permissions are confirmed. Live checks require separate approval.
+- At this checkpoint, the Milestone 3 connector was verified with mocks.
+  The December 31 entry records the subsequent operator-run live trial.
+  Further live checks require separate approval.
 
 ### December 29, 2026 — API Benchmark and Wazuh Discovery
 
@@ -574,3 +577,58 @@ made during this review.
 - Keep correlation deferred. Use a separately approved synthetic real-model
   evaluation to measure model behavior, and obtain separate approval for live
   indexer verification. Historical benchmarks remain in the benchmark record.
+
+### December 30, 2026 — Wazuh live-preparation review
+
+- Verified the OpenSearch 3.6 PIT request contract against published
+  documentation. SQLite v6 keeps the PIT ID and its exact cursor with the
+  unfinished window. Expired or released PITs restart the entire window.
+  The lease can survive a budget exit, forced stop, or failed cleanup.
+- Verified isolation and fixed-window replay with temporary SQLite and mock
+  transport. The reviewed branch passed 53 backend tests, 4 normalization
+  fixtures, dependency checks, CLI help, and all frontend regression and
+  build checks. See the [review handoff](docs/handoff.md) and
+  [operator procedure](docs/wazuh-connector.md).
+- Operator-controlled live validation remains separately approved work.
+  Confirm the deployed mappings, scope, and TLS identity first. No live
+  indexer calls or existing database writes were performed in this review.
+
+### December 31, 2026 — Bounded live Wazuh acceptance
+
+- At `e5e8857`, the operator confirmed certificate-verified HTTPS through an
+  SSH tunnel, search access to eight findings streams, and PIT creation
+  across eight shards without a failed shard or permission changes.
+- A single 40-finding fixed window completed in three bounded invocations.
+  The replay produced 40 duplicates, zero new inserts, and the same exclusive
+  boundary. The operator checked dashboard filtering, assets, and details.
+  A separate read-only SQLite check confirmed 40 unique operational findings,
+  three assets, checkpoint completion, nanosecond precision, and integrity.
+- Live lease-loss recovery, rollover, late-arrival behavior, sustained load,
+  and the full effective role scope remain open. Operational AI stays disabled.
+  Current acceptance and next steps are recorded in the
+  [acceptance record](docs/wazuh-live-acceptance.md) and [handoff](docs/handoff.md).
+  The next development task is a separately approved deterministic correlation
+  design using stored findings. No correlation code was added in this review.
+
+### Consolidated correlation audit over `7d23154`
+
+- Verified the synthetic Linux SSH evaluator, schema v7 persistence, case API,
+  and dashboard integration. Hardened rolling windows, match identity, evidence
+  scope, review writes, and the operational guard. Existing v1 cases and their
+  reviews are preserved. See the [correlation audit](docs/correlation-foundation.md#consolidated-release-audit-over-7d23154).
+- Keep operational evaluation and case creation disabled. Occurrence coverage,
+  source authorization, and a controlled activation procedure remain open.
+  Separately approved AI work remains synthetic-only. Use the
+  [handoff](docs/handoff.md) for verification results and remaining gates.
+
+### December 31, 2026 — Targeted v1.0 release audit
+
+- Audited `e101f52..fe2db76` and fixed case assessment isolation, bounded
+  projection and health responses, assessment write ordering, and Docker
+  opt-in defaults. The v7-to-v8 migration and assessment writes have
+  offline rollback coverage.
+- Accepted the separate DNS preflight and connection lookup only for the
+  documented local single-user trust model. Keep host Ollama disabled by
+  default. See [deployment](docs/deployment.md) and [handoff](docs/handoff.md)
+  for verification and residual limits. Shared deployment and operational
+  correlation and AI remain outside the release scope.

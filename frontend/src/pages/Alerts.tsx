@@ -143,7 +143,7 @@ export default function Alerts() {
                   </td>
                   <td className="px-5 py-4 text-slate-400">{alert.agent_name}</td>
                   <td className="px-5 py-4"><SeverityBadge severity={alert.severity} /></td>
-                  <td className="px-5 py-4 font-mono text-xs text-slate-400">{alert.mitre_technique || 'â€”'}</td>
+                  <td className="px-5 py-4 font-mono text-xs text-slate-400">{alert.mitre_technique || '—'}</td>
                   <td className="whitespace-nowrap px-5 py-4 text-xs text-slate-400">{alert.normalized_timestamp ? new Date(alert.timestamp).toLocaleString() : 'Unknown'}</td>
                   <td className="px-5 py-4">
                     <Link to={`/alerts/${alert.id}`} className="flex items-center gap-1 text-sm text-cyan-400 hover:text-cyan-300">Investigate<ChevronRight size={15} /></Link>

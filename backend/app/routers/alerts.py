@@ -184,8 +184,13 @@ def update_review(alert_id: int, review: AlertReviewUpdate, db: Session = Depend
     alert.disposition = review.disposition
     alert.analyst_notes = review.analyst_notes
     alert.status = "reviewed"
-    db.commit()
-    db.refresh(alert)
+    try:
+        db.commit()
+        db.refresh(alert)
+    except SQLAlchemyError as error:
+        db.rollback()
+        logger.error("Alert review storage failure (%s)", type(error).__name__)
+        raise HTTPException(status_code=503, detail="Unable to save analyst review") from None
     return alert
 
 
@@ -253,12 +258,13 @@ def run_analysis(
         db.add(investigation)
         db.commit()
         db.refresh(investigation)
-    except Exception:
+    except SQLAlchemyError as error:
         db.rollback()
+        logger.error("Investigation storage failure (%s)", type(error).__name__)
         raise HTTPException(
             status_code=500,
             detail="Failed to save investigation"
-        )
+        ) from None
 
     return investigation
 
