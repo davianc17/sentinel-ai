@@ -176,3 +176,60 @@ class InvestigationPage(BaseModel):
     total_investigations: int
     unique_alerts: int
     average_duration_seconds: float
+
+
+class CorrelationCaseSummary(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    case_key: str
+    rule_id: str
+    rule_version: str
+    origin: TelemetryOrigin
+    source_key: str
+    destination_host: str
+    source_ip: str
+    target_account: str
+    occurrence_start: str
+    occurrence_end: str
+    observed_failure_records: int
+    observed_success_records: int
+    coverage_status: str
+    endpoint_telemetry_completeness: str
+    explanation: str
+    analyst_disposition: str
+    analyst_notes: str | None
+    created_at: str
+    updated_at: str
+
+
+class CorrelationCasePage(BaseModel):
+    items: list[CorrelationCaseSummary]
+    next_cursor: int | None
+
+
+class CorrelationEvidenceItem(BaseModel):
+    alert_id: int
+    finding_event_id: str
+    origin: TelemetryOrigin
+    source_key: str
+    title: str
+    agent_name: str
+    severity: str
+    event_time_utc_nanos: str | None
+    normalized_timestamp: str
+    auth_role: str
+    outcome: str
+    mechanism: str | None
+
+
+class CorrelationCaseDetail(CorrelationCaseSummary):
+    supporting_alert_ids: list[int]
+    supporting_finding_ids: list[str]
+    supporting_evidence: list[CorrelationEvidenceItem]
+    caveat: str
+
+
+class CorrelationReviewUpdate(BaseModel):
+    analyst_disposition: Literal["benign", "suspicious", "confirmed", "inconclusive", "unreviewed"]
+    analyst_notes: str = Field(default="", max_length=10_000)

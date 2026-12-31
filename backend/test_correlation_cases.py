@@ -1,0 +1,183 @@
+"""Isolated SQLite and HTTP tests for Milestone 4/5 correlation cases."""
+
+import unittest
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
+
+from app.database import get_db
+from app.main import app
+from app.migrations import SCHEMA_VERSION, migrate
+from app.models import Alert, CorrelationCase
+from app.services.auth_events import extract_auth_event
+from app.services.auth_rules import evaluate_linux_ssh_rules
+from app.services.auth_timeline import build_auth_timelines
+from app.services.correlation_cases import persist_rule_matches
+from app.services.normalizer import normalize_alert
+from test_auth_rules import make_coverage
+from test_ingestion import IsolatedDatabase
+
+
+def seed_ssh_alerts(db: Session) -> list[Alert]:
+    alerts = []
+    for idx in range(1, 7):
+        is_success = idx == 6
+        action = "accepted-password" if is_success else "failed-password"
+        outcome = "success" if is_success else "failure"
+        ts = f"2026-12-31T10:0{idx}:00.000000100Z"
+        orig = (
+            f"sshd[100]: {'Accepted' if is_success else 'Failed'} password "
+            f"for alice from 192.0.2.10 port 50000 ssh2"
+        )
+        raw = {
+            "@timestamp": "2026-12-31T10:18:00.000000000Z",
+            "host": {"name": "ub-01.example.test"},
+            "source": {"ip": "192.0.2.10"},
+            "user": {"name": "alice"},
+            "process": {"name": "sshd", "pid": 100},
+            "event": {
+                "category": ["authentication"],
+                "action": action,
+                "outcome": outcome,
+                "start": ts,
+                "original": orig,
+            },
+            "wazuh": {
+                "agent": {"name": "ub-01"},
+                "integration": {"name": "sshd"},
+                "rule": {"title": f"Synthetic SSH {action}"},
+                "event": {"id": f"corr-evt-{idx}"},
+            },
+        }
+        values = normalize_alert(raw)
+        values["event_id"] = f"finding:{idx:03}"
+        row = Alert(origin="synthetic", source_key="linux-ssh-test", **values)
+        db.add(row)
+        alerts.append(row)
+    db.commit()
+    for row in alerts:
+        db.refresh(row)
+    return alerts
+
+
+class CorrelationCaseTests(IsolatedDatabase):
+    def setUp(self):
+        super().setUp()
+        migrate(self.engine)
+
+        def isolated_session():
+            with Session(self.engine) as session:
+                yield session
+
+        app.dependency_overrides[get_db] = isolated_session
+        self.addCleanup(app.dependency_overrides.pop, get_db)
+        self.enterContext(patch("app.main.engine", self.engine))
+        self.client = self.enterContext(TestClient(app))
+
+    def test_schema_v6_upgrades_to_v7_preserving_existing_tables(self):
+        with self.engine.begin() as db:
+            CorrelationCase.__table__.drop(db)
+            db.exec_driver_sql("PRAGMA user_version = 6")
+        migrate(self.engine)
+        migrate(self.engine)
+        with self.engine.connect() as db:
+            self.assertEqual(db.exec_driver_sql("PRAGMA user_version").scalar_one(), SCHEMA_VERSION)
+            self.assertEqual(SCHEMA_VERSION, 7)
+
+    def test_persist_is_idempotent_and_preserves_analyst_disposition(self):
+        with Session(self.engine) as db:
+            alerts = seed_ssh_alerts(db)
+            records = [extract_auth_event(a) for a in alerts]
+            result = evaluate_linux_ssh_rules(build_auth_timelines(records), make_coverage())
+            self.assertEqual([m.rule_id for m in result.matches], ["CORR-001", "CORR-002"])
+
+            first = persist_rule_matches(db, result)
+            self.assertEqual((first.created, first.duplicates), (2, 0))
+
+            # Save analyst disposition via API.
+            page = self.client.get("/api/correlation-cases").json()
+            self.assertEqual(len(page["items"]), 2)
+            case_id = page["items"][0]["id"]
+            rev = self.client.patch(
+                f"/api/correlation-cases/{case_id}/review",
+                json={"analyst_disposition": "benign", "analyst_notes": "Expected lab test."},
+            )
+            self.assertEqual(rev.status_code, 200)
+            self.assertEqual(rev.json()["analyst_disposition"], "benign")
+
+            # Re-persisting the same matches must NOT duplicate or overwrite analyst review.
+            replay = persist_rule_matches(db, result)
+            self.assertEqual((replay.created, replay.duplicates), (0, 2))
+            stored = self.client.get(f"/api/correlation-cases/{case_id}").json()
+            self.assertEqual(stored["analyst_disposition"], "benign")
+            self.assertEqual(stored["analyst_notes"], "Expected lab test.")
+            self.assertTrue(len(stored["supporting_evidence"]) >= 5)
+            self.assertIn("not proof of attack", stored["caveat"].lower())
+
+    def test_api_pagination_filters_and_review_error_rollback(self):
+        with Session(self.engine) as db:
+            alerts = seed_ssh_alerts(db)
+            result = evaluate_linux_ssh_rules(
+                build_auth_timelines([extract_auth_event(a) for a in alerts]), make_coverage()
+            )
+            persist_rule_matches(db, result)
+
+        p1 = self.client.get("/api/correlation-cases", params={"limit": 1}).json()
+        self.assertEqual(len(p1["items"]), 1)
+        self.assertIsNotNone(p1["next_cursor"])
+        p2 = self.client.get(
+            "/api/correlation-cases", params={"limit": 1, "cursor": p1["next_cursor"]}
+        ).json()
+        self.assertEqual(len(p2["items"]), 1)
+        self.assertIsNone(p2["next_cursor"])
+
+        filtered = self.client.get("/api/correlation-cases", params={"rule_id": "CORR-002"}).json()
+        self.assertEqual(len(filtered["items"]), 1)
+        self.assertEqual(filtered["items"][0]["rule_id"], "CORR-002")
+
+        self.assertEqual(self.client.get("/api/correlation-cases", params={"cursor": 9999}).status_code, 400)
+        self.assertEqual(self.client.get("/api/correlation-cases/9999").status_code, 404)
+
+        case_id = p1["items"][0]["id"]
+        self.assertEqual(
+            self.client.patch(
+                f"/api/correlation-cases/{case_id}/review",
+                json={"analyst_disposition": "invalid_state"},
+            ).status_code,
+            422,
+        )
+
+        with self.engine.begin() as db:
+            db.exec_driver_sql("""
+                CREATE TRIGGER reject_corr_review BEFORE UPDATE ON correlation_cases
+                WHEN NEW.analyst_disposition = 'confirmed'
+                BEGIN SELECT RAISE(ABORT, 'forced failure'); END
+            """)
+        res = self.client.patch(
+            f"/api/correlation-cases/{case_id}/review",
+            json={"analyst_disposition": "confirmed", "analyst_notes": "secret-note"},
+        )
+        self.assertEqual(res.status_code, 503)
+        self.assertEqual(self.client.get(f"/api/correlation-cases/{case_id}").json()["analyst_disposition"], "unreviewed")
+
+    def test_persist_rolls_back_on_storage_failure(self):
+        with Session(self.engine) as db:
+            alerts = seed_ssh_alerts(db)
+            result = evaluate_linux_ssh_rules(
+                build_auth_timelines([extract_auth_event(a) for a in alerts]), make_coverage()
+            )
+            with self.engine.begin() as conn:
+                conn.exec_driver_sql("""
+                    CREATE TRIGGER reject_corr_insert BEFORE INSERT ON correlation_cases
+                    WHEN NEW.rule_id = 'CORR-002'
+                    BEGIN SELECT RAISE(ABORT, 'forced insert failure'); END
+                """)
+            with self.assertRaises(SQLAlchemyError):
+                persist_rule_matches(db, result)
+            self.assertEqual(self.client.get("/api/correlation-cases").json()["items"], [])
+
+
+if __name__ == "__main__":
+    unittest.main()

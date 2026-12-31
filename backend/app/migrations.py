@@ -5,11 +5,11 @@ from sqlalchemy import inspect
 from sqlalchemy.engine import Engine
 
 from app.database import Base
-from app.models import Alert, WazuhCheckpoint
+from app.models import Alert, CorrelationCase, WazuhCheckpoint
 from app.services.normalizer import get_nested, normalize_severity, normalize_timestamp
 
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 
 def migrate(engine: Engine) -> None:
@@ -122,6 +122,9 @@ def migrate(engine: Engine) -> None:
                 )}
                 if "pit_id" not in columns:
                     connection.exec_driver_sql("ALTER TABLE wazuh_checkpoints ADD COLUMN pit_id TEXT")
+
+            if 0 < version < 7 and not inspect(connection).has_table("correlation_cases"):
+                CorrelationCase.__table__.create(connection)
 
             if version < SCHEMA_VERSION:
                 connection.exec_driver_sql(f"PRAGMA user_version = {SCHEMA_VERSION}")

@@ -8,6 +8,7 @@ from app.routers.alerts import router as alerts_router
 from app.database import engine
 from app.migrations import SCHEMA_VERSION, migrate
 from app.routers.alert_queries import router as alert_queries_router
+from app.routers.correlations import router as correlations_router
 from app.routers.investigations import router as investigations_router
 import httpx
 from app.services.analyzer import (
@@ -40,6 +41,7 @@ app = FastAPI(
 app.include_router(alerts_router)
 app.include_router(investigations_router)
 app.include_router(alert_queries_router)
+app.include_router(correlations_router)
 
 
 @app.get("/")

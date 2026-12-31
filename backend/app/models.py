@@ -96,3 +96,36 @@ class WazuhCheckpoint(Base):
     pit_id: Mapped[str | None] = mapped_column(Text)
     last_success_at: Mapped[str | None] = mapped_column(String(32))
     newest_finding_at: Mapped[str | None] = mapped_column(String(32))
+
+
+class CorrelationCase(Base):
+    """Persistent deterministic correlation finding, kept separate from AI output."""
+
+    __tablename__ = "correlation_cases"
+    __table_args__ = (
+        UniqueConstraint("case_key"),
+        Index("ix_correlation_cases_scope", "origin", "source_key", "occurrence_start"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    case_key: Mapped[str] = mapped_column(String(80))
+    rule_id: Mapped[str] = mapped_column(String(32))
+    rule_version: Mapped[str] = mapped_column(String(16))
+    origin: Mapped[str] = mapped_column(String(16))
+    source_key: Mapped[str] = mapped_column(String(80))
+    destination_host: Mapped[str] = mapped_column(String(255))
+    source_ip: Mapped[str] = mapped_column(String(100))
+    target_account: Mapped[str] = mapped_column(String(255))
+    occurrence_start: Mapped[str] = mapped_column(String(32))
+    occurrence_end: Mapped[str] = mapped_column(String(32))
+    observed_failure_records: Mapped[int] = mapped_column(Integer)
+    observed_success_records: Mapped[int] = mapped_column(Integer)
+    supporting_alert_ids: Mapped[list] = mapped_column(JSON)
+    supporting_finding_ids: Mapped[list] = mapped_column(JSON)
+    coverage_status: Mapped[str] = mapped_column(String(64))
+    endpoint_telemetry_completeness: Mapped[str] = mapped_column(String(64))
+    explanation: Mapped[str] = mapped_column(Text)
+    analyst_disposition: Mapped[str] = mapped_column(String(30), default="unreviewed")
+    analyst_notes: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[str] = mapped_column(String(32))
+    updated_at: Mapped[str] = mapped_column(String(32))
