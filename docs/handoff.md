@@ -1,6 +1,6 @@
 # Sentinel AI coding-agent handoff
 
-**Snapshot:** December 31, 2026 · `refactor/engineering-quality` · bounded live Wazuh validation accepted. The operator validated implementation commit `e5e8857`. This checkpoint records the results and leaves the implementation at that baseline.
+**Snapshot:** December 31, 2026 · `refactor/engineering-quality` · deterministic correlation foundation reviewed. This checkpoint builds on `19c72ef`. The operator validated Wazuh ingestion at `e5e8857`.
 
 Read [AGENTS.md](../AGENTS.md) for canonical instructions, architectural decisions, verified progress, and the roadmap. Use [benchmarks.md](benchmarks.md) for quantitative results and reproduction details, and [developer-guide.md](developer-guide.md) for a student-oriented walkthrough of the live codebase.
 
@@ -11,7 +11,7 @@ Read [AGENTS.md](../AGENTS.md) for canonical instructions, architectural decisio
 | 1. Repository audit | Complete |
 | 2. Reliable manual telemetry ingestion | Implemented and verified locally. Manual Wazuh JSON import validates size and batch limits, preserves evidence and origin, and deduplicates within a source namespace. Alert browsing uses a keyset cursor and the dashboard uses aggregate queries. |
 | 3. Read-only Wazuh ingestion | Bounded live trial accepted on Wazuh 5.0.0 / OpenSearch 3.6.0. An operator imported 40 findings, replayed the same window with 40 duplicates and zero new rows, and checked the dashboard. A read-only SQLite check confirmed operational origin, uniqueness, completed checkpoint, and integrity. See the [acceptance record](wazuh-live-acceptance.md). |
-| 4. SOC investigation and AI quality | Analyst review and Phase 4B/4C are verified offline. New investigations persist the evidence snapshot and version metadata. The UI and reports resolve observed values and display cited AI inferences. The synthetic mocked matrix is repeatable. Real-model evaluation and correlation remain open. |
+| 4. SOC investigation and AI quality | Analyst review and Phase 4B/4C are verified offline. Correlation Milestone 1 provides read-only authentication evidence extraction and timelines. Attempt mapping, deterministic rules, and real-model evaluation remain open. See the [foundation review](correlation-foundation.md). |
 | 5. Shared deployment and release | Pending. The repository defines CI jobs for both stacks. Clean installs and shared deployment were outside the local verification run. |
 
 ## Branch history before this checkpoint
@@ -68,6 +68,19 @@ The pre-trial work on `refactor/engineering-quality` preserved `main` at `67f89c
 
 ## Latest verification
 
+The correlation foundation review passed `python -B -m unittest discover -q`
+(69 tests, including 16 correlation tests), `python -B test_normalizer.py`
+(4/4 fixtures), `python -B -m pip check`, and `python -B -m app.wazuh --help`
+from `backend` using temporary SQLite and mocked providers. The Windows
+backend suite ran outside the socket sandbox and still emits the existing
+Starlette TestClient deprecation warning. A separate read-only check of the
+isolated live-acceptance database recognized 17 authentication-related findings
+among 40 operational rows. Seven had complete entities, and none established
+a distinct authentication attempt. The validation database digest matched before
+and after inspection. See the [aggregate results](correlation-foundation.md#operational-field-compatibility--read-only-review).
+
+### Previous Wazuh acceptance verification
+
 On December 31, 2026, backend verification used temporary SQLite and mocked
 providers. From `backend`, the virtual environment's Python passed
 `-B -m unittest discover -q` (53 tests), `-B test_normalizer.py` (4/4 fixtures),
@@ -104,34 +117,22 @@ digest unchanged. `git diff --check` passed during the documentation review.
   sustained ingestion performance remain unverified.
 - Live Wazuh access, live tests, infrastructure changes, real-model evaluation, source-code refactors, commit, and push require separate approval.
 
-## Next development task — deterministic correlation design
+## Handoff gate — deterministic correlation rules
 
-1. After approval, start with a read-only same-account authentication timeline
-   around a selected alert. Define the required principal fields, a bounded
-   UTC window, and how Windows and SSH rules and account identifiers qualify.
-   Keep `origin` and `source_key` in scope. Explicitly decide how to handle
-   missing principals, ambiguous domains, and repeated names across assets.
-2. Use [`Alert`](../backend/app/models.py) as the stored event boundary. Its
-   normalized fields include timestamp, agent, username, source IP, rule and
-   event codes, origin, and source key. `Investigation` stores AI assessments
-   and evidence snapshots. `WazuhCheckpoint` stores ingestion progress. Keep
-   both out of correlation state. [`normalizer.py`](../backend/app/services/normalizer.py)
-   defines the shared input shape, and [`wazuh_ingestion.py`](../backend/app/services/wazuh_ingestion.py)
-   owns connector-specific persistence and finding identity.
-3. Put matching logic in a deterministic service backed by a bounded SQLite
-   projection. Keep query parameters and typed response models at the FastAPI
-   boundary. Use [`alert_queries.py`](../backend/app/routers/alert_queries.py)
-   and [`schemas.py`](../backend/app/schemas.py) as patterns for the query and
-   response. Preserve the alert detail, review, and investigation API
-   contracts. Use `(normalized_timestamp, id)` for deterministic ordering at
-   the current microsecond resolution and return the linked alert IDs and
-   match reason so analysts can inspect the evidence.
-4. Test with isolated synthetic fixtures, including same-name principals in
-   separate scopes, missing fields, timestamp ties, and time-window edges.
-   Describe a match as related activity and leave causal conclusions to the
-   analyst. Review query plans before adding an index or migration.
+1. Start from [`auth_events.py`](../backend/app/services/auth_events.py) and
+   [`auth_timeline.py`](../backend/app/services/auth_timeline.py). Their input
+   is the stored [`Alert`](../backend/app/models.py); the output preserves
+   evidence and exclusions in memory. Findings, underlying events, and
+   distinct attempts are separate concepts. Threshold eligibility is disabled.
+2. After approval, define one supported integration's terminal attempt
+   record or validated attempt identifier. Use synthetic labeled sequences
+   containing multiple records for an attempt, retries, conflicting copies,
+   and delayed arrival. Measure how that mapping handles gaps in host and
+   account evidence. The 40 stored findings provide field coverage only.
+3. Decide how to guarantee occurrence-window completeness under a bounded
+   reader before enabling thresholds. An incomplete or unverified timeline
+   must not feed `CORR-001` or `CORR-002`. Both rules remain unimplemented.
 
-Further live testing requires separate approval. If approved, target PIT
-expiry/recovery and rollover or verify role boundaries using a dedicated
-identity and a fresh external database. The accepted fixed-window trial is
-the starting evidence for the correlation design.
+Further live testing and any API, schema, or infrastructure work require
+separate approval. See the [foundation review](correlation-foundation.md) for
+the contract and review findings.
