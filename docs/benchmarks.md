@@ -165,3 +165,29 @@ Inspect the original record with `git show 3758386:README.md`. The historical RE
 - Replaced per-alert dashboard queries with SQLite aggregates and a bounded recent-alert query, cutting SQL reads from 10,001 to 4 at 5,000 synthetic findings in a seven-run benchmark against the reconstructed legacy path.
 - Built source-scoped, transactional telemetry ingestion and verified that eight overlapping submissions produced one stored event and seven duplicate results in each of three isolated test runs.
 - Added nine automated API and SQLite migration tests covering concurrency, rollback, request limits, pagination, dashboard metrics, and inference boundaries. All nine passed in three consecutive isolated runs.
+
+## December 30, 2026 — Manual-ingestion regression during PIT review
+
+Uncommitted `refactor/engineering-quality` based on `7e3c0b7`, with
+Windows 11 build 26300, Python 3.12.10, and SQLite 3.49.1. This reruns
+the earlier in-process manual-ingestion workload with temporary file-backed
+SQLite, 25 synthetic assets, and one investigation per four seed findings.
+Each size used three warmups and 20 measured rounds. A round submits one
+100-finding JSON import and a four-worker duplicate race.
+
+```powershell
+Set-Location backend
+.\.venv\Scripts\python.exe -B benchmark_ingestion.py --sizes 100 1000 5000 --runs 20 --warmups 3
+```
+
+| Seed alerts | Batch median / p95 | Findings/s at median | Duplicate request median / p95 | Races passed |
+|---:|---:|---:|---:|---:|
+| 100 | 26.659 / 29.805 ms | 3,751 | 19.557 / 40.969 ms | 20/20 |
+| 1,000 | 27.391 / 28.060 ms | 3,651 | 17.203 / 38.108 ms | 20/20 |
+| 5,000 | 27.268 / 28.723 ms | 3,667 | 18.889 / 40.032 ms | 20/20 |
+
+All 60 measured races produced one insert and three duplicate responses per
+race. Duplicate latency uses 80 requests per size. These are manual-import
+measurements on a later working tree, with scheduling and cache variability.
+They do not isolate the effect of PIT changes or measure Indexer or TLS
+performance. Earlier measurements retain their original sample boundaries.

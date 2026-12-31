@@ -1,6 +1,6 @@
 # Sentinel AI coding-agent handoff
 
-**Snapshot:** December 30, 2026 · `refactor/engineering-quality` (branched from `main` at `67f89c3`) · Audit, skills, and developer guide (uncommitted)
+**Snapshot:** December 30, 2026 · `refactor/engineering-quality` · Wazuh PIT recovery and fixed-window replay checkpoint, based on `7e3c0b7`
 
 Read [AGENTS.md](../AGENTS.md) for canonical instructions, architectural decisions, verified progress, and the roadmap. Use [benchmarks.md](benchmarks.md) for quantitative results and reproduction details, and [developer-guide.md](developer-guide.md) for a student-oriented walkthrough of the live codebase.
 
@@ -10,11 +10,11 @@ Read [AGENTS.md](../AGENTS.md) for canonical instructions, architectural decisio
 |---|---|
 | 1. Repository audit | Complete |
 | 2. Reliable manual telemetry ingestion | Implemented and verified locally. Manual Wazuh JSON import validates size and batch limits, preserves evidence and origin, and deduplicates within a source namespace. Alert browsing uses a keyset cursor and the dashboard uses aggregate queries. |
-| 3. Read-only Wazuh ingestion | Offline implementation complete. The opt-in Wazuh CLI has validated TLS/configuration, bounded read-only searches, source-scoped finding identity, SQLite v2 checkpointing, retries, and freshness. Mocked tests passed. Self-hosted SIEM-01 compatibility and live access remain unverified. See the [connector reference](wazuh-connector.md) and [deployment verification checklist](../AGENTS.md#self-hosted-wazuh-connector-verification). |
+| 3. Read-only Wazuh ingestion | Offline implementation complete. The opt-in CLI uses verified TLS configuration, bounded read-only searches, source-scoped finding identity, SQLite v6 PIT checkpointing, retries, and freshness. Mocked tests passed. Self-hosted SIEM-01 compatibility and live access remain unverified. See the [connector reference](wazuh-connector.md) and [deployment verification checklist](../AGENTS.md#self-hosted-wazuh-connector-verification). |
 | 4. SOC investigation and AI quality | Analyst review and Phase 4B/4C are verified offline. New investigations persist the evidence snapshot and version metadata. The UI and reports resolve observed values and display cited AI inferences. The synthetic mocked matrix is repeatable. Real-model evaluation and correlation remain open. |
 | 5. Shared deployment and release | Pending. The repository defines CI jobs for both stacks. Clean installs and shared deployment were outside the local verification run. |
 
-## Current branch work (uncommitted)
+## Branch history before this checkpoint
 
 Branch `refactor/engineering-quality` preserves `main` at `67f89c3`. No live Wazuh access, real-model evaluation, dependency additions, correlation, or database data edits were performed. Completed milestones on this branch:
 
@@ -32,32 +32,79 @@ Branch `refactor/engineering-quality` preserves `main` at `67f89c3`. No live Waz
   - Guarded invalid route params in `AlertInvestigation.tsx`, replaced hardcoded AI model labels in `Dashboard.tsx` and `Sidebar.tsx` with live `/health/ai` states, and fixed UTF-8 mojibake (`—`, `·`).
 - **Skills & docs:** Created 7 canonical `.agents/skills/*/SKILL.md` skills (runtime discovery verified in Antigravity; on-disk format compatible with Gemini CLI/Codex CLI) and updated [developer-guide.md](developer-guide.md) and [benchmarks.md](benchmarks.md).
 
-## Latest verification (December 30, 2026)
+## Independent Wazuh live-preparation review
 
-- Backend: **41/41** unit & HTTP tests passed in 1.072s, **4/4** normalizer fixtures passed, `pip check` clean.
-- Frontend: ESLint, both `tsc --noEmit` checks, **5/5** `npm.cmd test` report tests, and `npm.cmd run build` passed.
-- Known warnings: Starlette `TestClient` `httpx2` deprecation warning; Vite >500 kB chunk warning.
+- **High — PIT creation and advancement.** Corrected the partial-PIT creation
+  parameter and bounded a failed creation by avoiding retries when the result
+  is ambiguous. The page budget now leaves a PIT lease and its exact sort
+  tuple in SQLite v6. The same PIT resumes inside a dense timestamp group.
+  Expiry and handled interruption clear the cursor and replay the original
+  unfinished window. Revision checks keep stale workers from closing a PIT
+  owned by a newer checkpoint.
+- **Medium — timestamp comparison and cleanup.** Connector bounds and freshness
+  use nine-digit UTC timestamps. PIT sort tuples are forwarded unchanged and
+  only their comparison values are normalized. Cleanup checks the documented
+  per-PIT response and logs generic warnings. PID termination, a lost
+  creation response, or failed cleanup can leave a lease until expiration.
+- **Medium — validation isolation and replay.** SQLite paths use structured
+  URLs. The fixed-window validation CLI requires an isolated data directory.
+  Regression tests exercise CLI and API startup against a temporary store.
+  The deterministic replay mock applies both requested boundaries, freezes
+  each PIT and orders findings by the cursor. Across four bounded calls per
+  pass, the first pass inserted seven findings and the second produced
+  seven duplicates and zero inserts.
+- **Checkpoint verified offline** with 53 backend tests, 4/4 normalizer fixtures,
+  `pip check`, CLI help, frontend lint, both TypeScript checks, 5/5 frontend
+  tests, production build, and `git diff --check`. The standard backend
+  suite passed outside the Windows socket sandbox. The Starlette transport
+  deprecation and Vite bundle-size warnings remain. The default database's
+  SHA-256 digest matched before and after checkpoint verification.
+- **Ready for a controlled trial once approved.** Confirm the deployed version,
+  full target and backing-index visibility, uniform date-nanos mapping,
+  private route, and certificate hostname and trust. Use a fresh external
+  database and a small historical window as described in the
+  [operator procedure](wazuh-connector.md#operator-controlled-bounded-live-ingestion-procedure).
+  No live Indexer call or permission change was performed.
 
 ## Latest verification
 
-Previous baseline run (December 29, 2026 on `67f89c3`, recorded in [benchmarks.md](benchmarks.md)):
-- Backend: 34 isolated tests, 4/4 normalization fixtures, `pip check` passed.
-- Frontend: ESLint, both TypeScript checks, and production build passed.
-
-December 30, 2026 check (documentation/skills branch, no code changes):
-- Verified `git status --short --branch`, `git diff --check`, all 7 `.agents/skills/*/SKILL.md` frontmatter blocks, `GEMINI.md` import (`@./AGENTS.md`), and absence of `CLAUDE.md`.
-- Re-ran backend and frontend checks to confirm no regressions; see final report for exact command outputs.
+On December 30, 2026 the checkpoint reran the offline backend suite with
+mocked providers and temporary SQLite, then verified the frontend and Git diff.
+The [benchmark record](benchmarks.md) contains the prior synthetic manual
+import rerun. This documentation checkpoint adds no performance measurements.
 
 ## Limitations, dependencies, and approvals
 
-- Manual export remains the verified lab ingestion path while the offline connector awaits deployment review. SIEM-01’s actual listener, private route, TLS identity and trust chain, approved findings streams, indexer permissions, and unique sortable tie-breaker must be confirmed. The stateless cursor can miss late findings outside the configured overlap. No scheduler is installed.
+- Manual export remains the verified lab ingestion path. Repeated PIT loss
+  before a full scan can force repeated replay. Documents outside the
+  lookback or no longer retained upstream can be missed. The existing
+  normalized alert timestamp and UI order remain microsecond-resolution.
+  No scheduler is installed.
 - The live SQLite database has not been upgraded by the agent. Before the first upgraded startup, stop Sentinel and back up `backend/data`. Test database changes only against isolated SQLite files.
-- Assets and the investigation index still use bulk reads. The alert keyset cursor is deterministic but does not freeze a snapshot. Shared access controls and production serving remain pending.
+- The paginated alert and investigation views provide deterministic cursors.
+  Shared access controls and production serving remain pending.
+- The default Wazuh AI assistant role's wildcard permissions are broader than
+  the scoped read-only PIT permissions needed for this trial. Use a dedicated
+  ingest identity and verify its effective assignments before polling.
+- Operational findings remain ineligible for AI inference. Real local-model
+  evaluation and live Indexer compatibility remain unverified.
 - Live Wazuh access, live tests, infrastructure changes, real-model evaluation, source-code refactors, commit, and push require separate approval.
 
 ## Recommended next steps
 
-1. Review the prioritized engineering audit findings and approve the small, high-value code refactor batch (Quick Wins) on `refactor/engineering-quality`.
-2. Decide whether to commit the documentation and `.agents/skills/` additions before starting approved code refactors.
-3. Keep `docs/benchmarks.md` append-only and update `AGENTS.md` at the next completed milestone boundary.
-4. Real local-model evaluation (synthetic matrix + rubric in [architecture.md](architecture.md#offline-evaluation)) and SIEM-01 live validation remain separate approval boundaries.
+1. With the lab operator, restart all four home lab VMs and reestablish the
+   SSH tunnel. Use an endpoint hostname covered by the Indexer certificate.
+2. After separate approval for live checks, verify the deployed OpenSearch
+   version, compatible `date_nanos` mappings, TLS trust, and scoped PIT
+   permissions on the selected streams and their backing indices.
+3. Run the [bounded historical trial](wazuh-connector.md#operator-controlled-bounded-live-ingestion-procedure)
+   using a fresh external `SENTINEL_DATA_DIR` and a nonempty, fixed window.
+4. Validate checkpoint recovery, then replay the same bounds. Record
+   sanitized counts for first-pass inserts, replay duplicates, and replay
+   inserts. Require zero new inserts on a complete replay of unchanged
+   upstream results.
+5. Start Sentinel locally against the same external database. Verify real
+   operational findings, origin, and timestamps through the dashboard and
+   alert view. Keep operational AI inference disabled.
+6. Begin correlation engine development only after successful live ingestion
+   validation and approval to proceed.

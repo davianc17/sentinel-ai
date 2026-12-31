@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.database import enable_foreign_keys, get_db
 from app.main import app
-from app.migrations import migrate
+from app.migrations import SCHEMA_VERSION, migrate
 from app.schemas import AlertAnalysis, AnalysisResponse
 from app.services.analyzer import validate_local_ollama_url
 
@@ -175,7 +175,7 @@ class MigrationTests(IsolatedDatabase):
         migrate(self.engine)
         migrate(self.engine)
         with self.engine.connect() as db:
-            self.assertEqual(db.exec_driver_sql("PRAGMA user_version").scalar_one(), 5)
+            self.assertEqual(db.exec_driver_sql("PRAGMA user_version").scalar_one(), SCHEMA_VERSION)
             columns = {row[1]: row[2] for row in db.exec_driver_sql("PRAGMA table_info(alerts)")}
             self.assertEqual(columns["agent_name"].upper(), "VARCHAR(255)")
             row = db.exec_driver_sql(

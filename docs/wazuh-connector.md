@@ -1,22 +1,27 @@
-# Wazuh findings connector
+# Wazuh 5.0 Findings Connector & Live Validation Procedure
 
-The connector is an opt-in local CLI for a self-hosted Wazuh indexer. It has been verified with a mocked indexer and temporary SQLite databases. Live compatibility remains pending. The FastAPI application starts without polling, and the existing manual import remains available. See [the deployment verification checklist](../AGENTS.md#self-hosted-wazuh-connector-verification) before configuring a live source.
+The connector is an opt-in local CLI for a self-hosted **Wazuh 5.0.0 / OpenSearch 3.6.0** indexer. It has been verified offline with mocked OpenSearch responses and temporary SQLite databases. Live ingestion remains operator-controlled and unexecuted by the agent. The FastAPI application starts without polling, and manual JSON import remains available.
 
 ## Configuration
 
-Use one local JSON file per feed. This example uses a reserved example hostname and a hypothetical sortable field. Choose the endpoint, index targets, and field mappings for the approved deployment.
+Keep the local JSON configuration outside the repository. The example uses a
+placeholder hostname. The hostname used through a tunnel must match the
+indexer certificate. A forwarded listener on `localhost` works only if the
+certificate covers that name.
 
 ```json
 {
-  "endpoint": "https://indexer.example.test:9200",
-  "source_key": "wazuh-lab-findings",
-  "targets": ["wazuh-findings-v5-system-activity"],
-  "initial_from": "2026-12-29T17:00:00Z",
+  "endpoint": "https://indexer.example.test:19200",
+  "source_key": "wazuh-v5-lab",
+  "targets": ["wazuh-findings-v5-*"],
+  "initial_from": "2026-12-30T00:00:00Z",
   "timestamp_field": "@timestamp",
-  "tie_breaker": "finding_sort_key",
-  "ca_file": "C:/path/to/lab-ca.pem",
+  "pagination_mode": "pit",
+  "tie_breaker": "_shard_doc",
+  "pit_keep_alive": "2m",
+  "ca_file": "C:/Users/<you>/.sentinel/root-ca.pem",
   "page_size": 100,
-  "max_pages": 10,
+  "max_pages": 5,
   "overlap_seconds": 120,
   "safety_delay_seconds": 30,
   "stale_after_seconds": 600
@@ -25,35 +30,117 @@ Use one local JSON file per feed. This example uses a reserved example hostname 
 
 | Setting | Behavior |
 |---|---|
-| `endpoint`, `ca_file` | HTTPS origin without inline credentials, query or path. TLS verifies the certificate chain and hostname with system trust or the supplied PEM CA bundle. An explicitly relative CA path resolves against the CLI working directory. |
-| `source_key`, `targets` | Reserve a stable `wazuh-…` namespace per feed. Supply up to 10 explicit index or alias names or prefix-scoped trailing wildcard patterns. A previously used source key stays bound to its endpoint, targets, initial bound, and sort fields. Changing feed identity requires a deliberate new namespace. |
-| `initial_from`, `timestamp_field`, `tie_breaker` | Start at an explicitly chosen offset-aware timestamp. The configured timestamp field must support date ranges and sorting. The tie-breaker must be sortable and make the pair unique across all targeted indices. Verify the returned sort types and field mappings before live use. |
-| `page_size`, `max_pages`, `max_response_bytes` | Default to 100 findings per page, 10 pages per invocation, and 5 MiB per response. The upper bounds are 500 findings, 100 pages, and 10 MiB. The client requests identity response encoding. |
-| `timeout_seconds`, `retries`, `max_backoff_seconds` | Default to a 10-second HTTP operation timeout, two retries, and a 15-second backoff budget per wait. The connector retries connection and read interruption, 429, and selected 5xx statuses. It honors a valid bounded `Retry-After` and aborts if the server requests a longer wait than configured. |
-| `overlap_seconds`, `safety_delay_seconds`, `stale_after_seconds` | Control how far the next search looks back, how far the window end lags wall time, and when the most recent completed window is considered stale. |
+| `endpoint`, `ca_file` | HTTPS origin without inline credentials, query, or path. TLS verifies the certificate chain and hostname against system trust or the configured CA bundle. |
+| `source_key`, `targets` | Stable `wazuh-…` namespace per feed. Up to 10 explicit index names or prefix-scoped trailing wildcard patterns (`wazuh-findings-v5-*`). Changing identity requires a new `source_key`. |
+| `pagination_mode`, `tie_breaker`, `pit_keep_alive` | `"pit"` uses `[timestamp, _shard_doc]` and retains its checkpoint across bounded invocations. Keep-alive defaults to 2 minutes and is capped at 15 minutes. `"search_after"` uses a caller-supplied stable, unique tie-breaker. |
+| `initial_from`, `timestamp_field`, `validation_until` | Offset-aware ISO-8601 bounds retain nine fractional digits. Verify one compatible `date_nanos` mapping across all target backing indices. For a fixed-window validation in PIT mode, add an exclusive `validation_until` later than `initial_from` and at or before the safety cutoff. Each completed pass can then replay the same bounds. |
+| `page_size`, `max_pages`, `max_response_bytes` | Defaults: 100 docs/page, 10 pages/run, 5 MiB/response (max: 500, 100, 10 MiB). Identity encoding enforced. |
+| `timeout_seconds`, `retries`, `max_backoff_seconds` | Defaults: 10s HTTP timeout, 2 retries, 15s backoff cap. Honors bounded `Retry-After`. Never retries 401/403. |
+| `overlap_seconds`, `safety_delay_seconds`, `stale_after_seconds` | Controls late-arrival lookback window, lag behind wall clock, and freshness threshold. |
 
-## Local commands
+## OpenSearch 3.6 compatibility and permissions
 
-From `backend` with the virtual environment active:
+For `"pagination_mode": "pit"` against `wazuh-findings-v5-*` (and its backing indices `.ds-wazuh-findings-v5-*`), the dedicated least-privilege role should allow:
 
-```powershell
-python -B -m unittest test_wazuh -v
-python -m app.wazuh --help
-python -m app.wazuh status --config <local-config.json>
-```
+- `indices:data/read/search`
+- `indices:data/read/point_in_time/create`
+- `indices:data/read/point_in_time/delete`
 
-`status` reads local SQLite state and never contacts the indexer. Both CLI commands can apply the SQLite migration to the app's local database. Stop the application and back up `backend/data` before the first upgraded startup or CLI invocation.
+Scope these permissions to the selected streams and their backing indices. The
+connector does not call the shard-discovery API, list all PITs, or delete all
+PITs. The installed Security plugin's role enforcement and visibility of all
+approved targets still need an operator check. [OpenSearch 3.6 PIT API and permissions](https://docs.opensearch.org/3.6/api-reference/search-apis/point-in-time-api/)
 
-After **separate live approval**, the `poll` subcommand uses the same config argument and a read-only identity supplied to the process through `SENTINEL_WAZUH_USERNAME` and `SENTINEL_WAZUH_PASSWORD`. Keep credentials outside JSON and version control. Polling is one-shot. No scheduler is installed. The only remote operation is a search against the configured targets; redirects and environment proxies are disabled.
+The default Wazuh AI assistant wildcard role grants broader access than the
+connector requires. Verify that the dedicated ingest identity receives only
+its intended scoped permissions before the live trial.
 
-## Identity, checkpoint, and freshness
+The connector creates PITs with `allow_partial_pit_creation=false` and
+searches `/_search` with `allow_partial_search_results=false`. It forwards
+the original sort tuple under `search_after` with the same query and PIT ID.
+OpenSearch introduced `_shard_doc` tie-breaking in 3.3. [OpenSearch PIT pagination](https://docs.opensearch.org/3.6/search-plugins/searching-data/point-in-time/) · [OpenSearch 3.3 release notes](https://github.com/opensearch-project/OpenSearch/blob/main/release-notes/opensearch.release-notes-3.3.0.md)
 
-- A hit must contain `_index`, `_id`, and `_source`, and meet the existing finding schema for `@timestamp`, `wazuh.rule.title`, and `wazuh.agent.name`. The normalized alert uses an opaque finding ID derived from the backing index and document ID within the configured source namespace. Original finding and event identifiers, sort values, and raw evidence remain in the stored hit. Connected findings are marked operational, which excludes them from new AI inference.
-- A poll freezes its time bounds and resumes from the last committed `search_after` tuple when a page budget is exhausted. Page writes and checkpoint updates use one SQLite transaction. A version check rejects a stale concurrent runner. A malformed or partial page fails closed. Previously committed pages remain durable.
-- Status reports the last fully completed search window and its success time separately from the newest finding time. A successful empty search can be fresh. An unfinished search window never updates the last success time.
+## Database Isolation (`SENTINEL_DATA_DIR`)
 
-## Remaining deployment checks
+Set `SENTINEL_DATA_DIR` in the process environment before starting either
+the API or the CLI. Both migrate and use the database selected at import
+time. Changing the environment of a running application does not switch
+its database. Use an absolute, fresh directory outside the repository for
+validation. The fixed-window CLI rejects the default database path and
+aliases to that database. `status` is local-only and can initialize or
+migrate the selected database.
 
-The current pagination method is stateless `search_after` with an overlap window. It is suitable for replay-safe local writes, but does not provide a fixed index snapshot. Documents appearing behind the cursor can be found on a later overlapping poll if they fall within the overlap and remain retained. Earlier arrivals can be missed. Verify rollout behavior, mapping precision, tie-breaker uniqueness, and typical arrival delay before selecting production settings or deciding whether a snapshot-based method is needed. [OpenSearch pagination semantics](https://docs.opensearch.org/latest/search-plugins/searching-data/paginate/)
+## Operator-Controlled Bounded Live-Ingestion Procedure
 
-Also verify the approved host route, certificate SAN and CA, exact findings targets and backing indices, and scoped read permission. No live endpoint, credentials, or infrastructure are required for the mocked suite.
+After separate approval for live validation, run from `backend/` with the
+virtual environment active and the approved route and TLS identity ready.
+
+1. **Choose an isolated database directory and credentials (never commit or paste passwords into JSON):**
+   ```powershell
+   $env:SENTINEL_DATA_DIR = "C:\path\to\isolated-validation-data"
+   $env:SENTINEL_WAZUH_USERNAME = "sentinel_ingest"
+   $wazuhSecure = Read-Host "Wazuh password" -AsSecureString
+   $wazuhBstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($wazuhSecure)
+   try {
+       $env:SENTINEL_WAZUH_PASSWORD = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($wazuhBstr)
+   } finally {
+       [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($wazuhBstr)
+       $wazuhSecure.Dispose()
+   }
+   ```
+
+2. **Inspect local checkpoint state first (no network call):**
+   ```powershell
+   .\.venv\Scripts\python.exe -m app.wazuh status --config "C:\path\to\wazuh-validation.json"
+   ```
+   Expected on first run: `"freshness": "never_completed"`, `"window_in_progress": false`.
+
+3. **Run a fixed-window pass.** Select a quiet, historical, nonempty range
+   using `initial_from` and `validation_until`. Use one dedicated source key
+   in the isolated database for both passes.
+   ```powershell
+   .\.venv\Scripts\python.exe -m app.wazuh poll --config "C:\path\to\wazuh-validation.json"
+   ```
+   Repeat promptly before the PIT lease expires until `window_completed` is
+   true. Sum `imported` across the pass and require a positive count. Imported
+   findings receive `origin = "operational"` and are excluded from local AI
+   inference.
+
+4. **Replay the same bounds and identity.** Run the identical configuration
+   again to completion. For unchanged upstream results, require zero new
+   inserts, a duplicate total equal to first-pass inserts, and the same
+   `completed_until`. An empty first pass or a changing upstream result set
+   leaves the trial inconclusive. Use a window that can complete between PIT
+   losses for comparable counts.
+
+5. **Inspect checkpoint & failure recovery:**
+   - Re-run `status` to confirm `completed_until` and `last_success_at` advance only when `window_completed` is `true`.
+   - A page-budget exit leaves a renewable PIT ID and cursor in SQLite.
+   - A handled error or interrupt clears the saved lease and tries to delete
+     the PIT. The next invocation replays the entire unfinished window if
+     the lease was lost. Previously committed findings deduplicate atomically.
+
+6. **Clear credentials from the shell session when finished:**
+   ```powershell
+   Remove-Item Env:SENTINEL_WAZUH_PASSWORD, Env:SENTINEL_WAZUH_USERNAME -ErrorAction SilentlyContinue
+   ```
+
+## Identity, Precision, and Deduplication Guarantees
+
+- `wazuh.event.id` and `event.doc_id` are **not guaranteed unique** across Wazuh 5.0 findings. The connector derives the deduplication key from `sha256([_index, _id])` inside the `source_key` namespace while keeping all original identifiers untouched in `raw_document` and `raw_data`.
+- Original `@timestamp` strings stay untouched in `Alert.original_timestamp`
+  and raw JSON. Connector bounds and freshness comparisons preserve all nine
+  digits. The existing normalized alert timestamp and UI ordering still use
+  microsecond precision.
+- A PIT cursor is usable only with the PIT ID recorded with it. Resuming that
+  PIT can progress through timestamp groups larger than a page budget.
+  Losing the lease restarts the entire unfinished window with a new PIT.
+  A successful scan must eventually finish within one renewable PIT lifetime.
+- Completion and handled failures release the PIT where possible. After a
+  forced exit, the saved lease can still be resumed while valid. A context
+  whose ID was never received or whose cleanup failed is left to expire.
+- A PIT freezes the index contents at creation. Rollover and late arrivals
+  become visible in a new PIT. Events outside the configured overlap or
+  expired upstream retention can be missed. The local validation database
+  holds operational findings and PIT IDs, so restrict access to it and keep
+  it out of version control.

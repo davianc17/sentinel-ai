@@ -93,5 +93,6 @@ class WazuhCheckpoint(Base):
     window_start: Mapped[str | None] = mapped_column(String(32))
     window_end: Mapped[str | None] = mapped_column(String(32))
     cursor: Mapped[list | None] = mapped_column(JSON(none_as_null=True))
+    pit_id: Mapped[str | None] = mapped_column(Text)
     last_success_at: Mapped[str | None] = mapped_column(String(32))
     newest_finding_at: Mapped[str | None] = mapped_column(String(32))

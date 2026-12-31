@@ -9,7 +9,7 @@ from app.models import Alert, WazuhCheckpoint
 from app.services.normalizer import get_nested, normalize_severity, normalize_timestamp
 
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 
 def migrate(engine: Engine) -> None:
@@ -115,6 +115,13 @@ def migrate(engine: Engine) -> None:
                     connection.exec_driver_sql("DROP TABLE alerts_v4")
                     if connection.exec_driver_sql("PRAGMA foreign_key_check").first():
                         raise RuntimeError("Database contains invalid foreign-key references")
+
+            if version < 6:
+                columns = {row[1] for row in connection.exec_driver_sql(
+                    "PRAGMA table_info(wazuh_checkpoints)"
+                )}
+                if "pit_id" not in columns:
+                    connection.exec_driver_sql("ALTER TABLE wazuh_checkpoints ADD COLUMN pit_id TEXT")
 
             if version < SCHEMA_VERSION:
                 connection.exec_driver_sql(f"PRAGMA user_version = {SCHEMA_VERSION}")

@@ -574,3 +574,18 @@ made during this review.
 - Keep correlation deferred. Use a separately approved synthetic real-model
   evaluation to measure model behavior, and obtain separate approval for live
   indexer verification. Historical benchmarks remain in the benchmark record.
+
+### December 30, 2026 — Wazuh live-preparation review
+
+- Verified the OpenSearch 3.6 PIT request contract against published
+  documentation. SQLite v6 keeps the PIT ID and its exact cursor with the
+  unfinished window. Expired or released PITs restart the entire window.
+  The lease can survive a budget exit, forced stop, or failed cleanup.
+- Verified isolation and fixed-window replay with temporary SQLite and mock
+  transport. The reviewed branch passed 53 backend tests, 4 normalization
+  fixtures, dependency checks, CLI help, and all frontend regression and
+  build checks. See the [review handoff](docs/handoff.md) and
+  [operator procedure](docs/wazuh-connector.md).
+- Operator-controlled live validation remains separately approved work.
+  Confirm the deployed mappings, scope, and TLS identity first. No live
+  indexer calls or existing database writes were performed in this review.
