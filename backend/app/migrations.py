@@ -123,8 +123,16 @@ def migrate(engine: Engine) -> None:
                 if "pit_id" not in columns:
                     connection.exec_driver_sql("ALTER TABLE wazuh_checkpoints ADD COLUMN pit_id TEXT")
 
-            if 0 < version < 7 and not inspect(connection).has_table("correlation_cases"):
-                CorrelationCase.__table__.create(connection)
+            if 0 < version < 7:
+                CorrelationCase.__table__.create(connection, checkfirst=True)
+
+            inspector = inspect(connection)
+            columns = {column["name"] for column in inspector.get_columns("correlation_cases")}
+            unique_keys = inspector.get_unique_constraints("correlation_cases")
+            if not set(CorrelationCase.__table__.columns.keys()) <= columns or not any(
+                key["column_names"] == ["case_key"] for key in unique_keys
+            ):
+                raise RuntimeError("Database has an incompatible correlation case schema")
 
             if version < SCHEMA_VERSION:
                 connection.exec_driver_sql(f"PRAGMA user_version = {SCHEMA_VERSION}")

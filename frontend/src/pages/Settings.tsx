@@ -25,7 +25,7 @@ export default function Settings() {
     useState<AIHealthResponse | null>(null)
 
   const [wazuhSources, setWazuhSources] =
-    useState<WazuhSourceStatus[]>([])
+    useState<WazuhSourceStatus[] | null>(null)
 
   const [files, setFiles] = useState<File[]>([])
   const [origin, setOrigin] = useState<TelemetryOrigin>('unknown')
@@ -55,9 +55,7 @@ export default function Settings() {
       setAIHealth(ai.value)
     }
 
-    if (sources.status === 'fulfilled') {
-      setWazuhSources(sources.value)
-    }
+    setWazuhSources(sources.status === 'fulfilled' ? sources.value : null)
 
     if (
       backend.status === 'rejected' ||
@@ -407,7 +405,11 @@ export default function Settings() {
           Shows locally stored checkpoint metadata only. Does not initiate live Wazuh requests or expose credentials.
           Connector freshness reflects completed polls, not endpoint connectivity or complete telemetry.
         </p>
-        {wazuhSources.length === 0 ? (
+        {loading ? (
+          <p className="mt-4 text-sm text-slate-400">Loading locally stored checkpoints…</p>
+        ) : wazuhSources === null ? (
+          <p className="mt-4 text-sm text-red-400">Unable to load connector checkpoints.</p>
+        ) : wazuhSources.length === 0 ? (
           <p className="mt-4 text-sm text-slate-400">No persisted Wazuh connector checkpoints in this database.</p>
         ) : (
           <div className="mt-4 space-y-3">
@@ -415,8 +417,8 @@ export default function Settings() {
               <div key={src.source_key} className="rounded-lg border border-slate-800 bg-[#080e19] p-4 text-xs">
                 <div className="flex items-center justify-between">
                   <span className="font-mono text-sm text-cyan-400">{src.source_key}</span>
-                  <span className={src.window_in_progress ? 'text-amber-400' : 'text-emerald-400'}>
-                    {src.window_in_progress ? 'Window in progress' : 'Idle / last window complete'}
+                  <span className={src.window_in_progress ? 'text-amber-400' : 'text-slate-300'}>
+                    {src.window_in_progress ? 'Incomplete window saved' : src.completed_until ? 'Completed window saved' : 'No completed window'}
                   </span>
                 </div>
                 <dl className="mt-3 grid gap-2 sm:grid-cols-3 text-slate-300">

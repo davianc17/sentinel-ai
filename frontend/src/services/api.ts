@@ -143,8 +143,8 @@ export const api = {
     )
   },
 
-  getCorrelationCase: (id: number) =>
-    request<CorrelationCaseDetail>(`/api/correlation-cases/${id}`),
+  getCorrelationCase: (id: number, signal: AbortSignal) =>
+    request<CorrelationCaseDetail>(`/api/correlation-cases/${id}`, { signal }),
 
   updateCorrelationCaseReview: (
     id: number,

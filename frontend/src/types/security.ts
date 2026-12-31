@@ -216,5 +216,7 @@ export interface CorrelationCaseDetail extends CorrelationCaseSummary {
   supporting_finding_ids: string[]
   supporting_evidence: CorrelationEvidenceItem[]
   companion_evidence?: CorrelationEvidenceItem[]
+  supporting_evidence_incomplete: boolean
+  companion_scan_truncated: boolean
   caveat: string
 }

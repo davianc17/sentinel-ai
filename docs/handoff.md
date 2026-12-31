@@ -1,6 +1,6 @@
 # Sentinel AI coding-agent handoff
 
-**Snapshot:** December 31, 2026 · `refactor/engineering-quality` · Analyst-usability & quality refinements complete over `8732f70` (operational correlation disabled).
+**Snapshot:** December 31, 2026 · `refactor/engineering-quality` · Consolidated audit over `7d23154` complete. Operational evaluation and new operational case persistence are disabled.
 
 Read [AGENTS.md](../AGENTS.md) for canonical instructions, architectural decisions, verified progress, and the roadmap. Use [benchmarks.md](benchmarks.md) for quantitative results and reproduction details, and [developer-guide.md](developer-guide.md) for a student-oriented walkthrough of the live codebase.
 
@@ -11,7 +11,7 @@ Read [AGENTS.md](../AGENTS.md) for canonical instructions, architectural decisio
 | 1. Repository audit | Complete |
 | 2. Reliable manual telemetry ingestion | Implemented and verified locally. Manual Wazuh JSON import validates size and batch limits, preserves evidence and origin, and deduplicates within a source namespace. Alert browsing uses a keyset cursor and the dashboard uses aggregate queries. |
 | 3. Read-only Wazuh ingestion | Bounded live trial accepted on Wazuh 5.0.0 / OpenSearch 3.6.0. An operator imported 40 findings, replayed the same window with 40 duplicates and zero new rows, and checked the dashboard. A read-only SQLite check confirmed operational origin, uniqueness, completed checkpoint, and integrity. See the [acceptance record](wazuh-live-acceptance.md). |
-| 4. SOC investigation and AI quality | Analyst review and Phase 4B/4C are verified offline. Correlation Milestones 1 and 1B provide read-only authentication extraction, record classifications, and timelines. Attempt mapping, occurrence-window coverage, deterministic rules, and real-model evaluation remain open. See the [foundation review](correlation-foundation.md). |
+| 4. SOC investigation and AI quality | Analyst review and Phase 4B/4C are verified offline. The synthetic Linux SSH evaluator, schema v7 case storage, case API, and React UI passed the consolidated audit checks. Operational occurrence coverage and real-model evaluation remain open. See the [foundation review](correlation-foundation.md). |
 | 5. Shared deployment and release | Pending. The repository defines CI jobs for both stacks. Clean installs and shared deployment were outside the local verification run. |
 
 ## Branch history before this checkpoint
@@ -66,7 +66,14 @@ The pre-trial work on `refactor/engineering-quality` preserved `main` at `67f89c
   [operator procedure](wazuh-connector.md#operator-controlled-bounded-live-ingestion-procedure).
   No live Indexer call or permission change was performed.
 
-## Latest verification (December 31, 2026 — Identity resolution)
+## Latest verification — Consolidated correlation audit
+
+- Backend with temporary SQLite and mocked providers: `python -B -m unittest discover -q` passed 110 tests. `python -B test_normalizer.py` passed 4/4, `python -B -m pip check` and `python -B -m app.wazuh --help` passed. The Starlette TestClient transport deprecation warning remains.
+- Frontend: `npm.cmd run lint`, both `tsc --noEmit --incremental false` project checks, `npm.cmd test` (5 tests), and `npm.cmd run build` passed. The Vite chunk-size warning remains. Case-review interaction still needs browser-level regression coverage.
+- `python -B evaluate_auth_rules.py --sizes 100 1000 5000 --runs 10 --warmups 2` passed all 13 labeled synthetic scenarios. Timing and dashboard query results are in the [benchmark record](benchmarks.md). Neither benchmark exercises operational data or model inference.
+- Git whitespace checks passed. No live Wazuh or operational database access was needed.
+
+## Previous verification (December 31, 2026 — Identity resolution)
 
 This checkpoint covers the authentication event and timeline services,
 regression tests, and updates to the foundation, validation, and handoff
@@ -150,24 +157,23 @@ digest unchanged. `git diff --check` passed during the documentation review.
   sustained ingestion performance remain unverified.
 - Live Wazuh access, live tests, infrastructure changes, real-model evaluation, source-code refactors, commit, and push require separate approval.
 
-## Handoff gate — deterministic correlation rules
+## Handoff gate — operational correlation and AI
 
 1. Start from [`auth_events.py`](../backend/app/services/auth_events.py) and
    [`auth_timeline.py`](../backend/app/services/auth_timeline.py). Their input
    is the stored [`Alert`](../backend/app/models.py); the output preserves
    evidence and exclusions in memory. Findings, underlying events, and
-   distinct attempts are separate concepts. Threshold eligibility is disabled.
-2. After approval, define one supported integration's terminal attempt
-   record or validated attempt identifier. Use synthetic labeled sequences
-   containing multiple records for an attempt, retries, conflicting copies,
-   and delayed arrival. Measure how that mapping handles gaps in host and
-   account evidence. The 40 stored findings provide field coverage only.
-3. After approval, turn the [occurrence-coverage contract](correlation-foundation.md#required-occurrence-coverage-contract-for-future-rules)
-   into an explicit evaluator input and abstention gate. Validate both receipt
-   boundaries, late-arrival handling, and strict occurrence ordering on a
-   stable snapshot. Consider a Linux-only record-count pilot first. Windows
-   fail-then-success remains blocked by unresolved cross-account identity in
-   the lab sample. Both rules remain unimplemented.
+   distinct attempts are separate concepts. Rule v2 evaluates observed Linux
+   SSH records in synthetic fixtures. Existing v1 case reviews stay attached
+   to their historical records.
+2. Before operational activation, implement a source-attested
+   [occurrence-coverage contract](correlation-foundation.md#required-occurrence-coverage-contract-for-future-rules)
+   with both receipt boundaries, stream scope, and validated late-arrival handling.
+   Confirm an approved replay and activation procedure. Keep the operational gate closed.
+3. For separately approved AI work, use synthetic cases with bounded evidence
+   references and keep AI assessments separate from deterministic facts and
+   analyst dispositions. Shared API access still requires authentication and
+   authorization. No operational evidence may be sent to inference.
 
 Further live testing and any API, schema, or infrastructure work require
 separate approval. See the [foundation review](correlation-foundation.md) for

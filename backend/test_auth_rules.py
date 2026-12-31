@@ -1,6 +1,7 @@
 """Synthetic regression tests for CORR-001 and CORR-002 Linux SSH rule evaluation."""
 
 import unittest
+from dataclasses import replace
 
 from app.models import Alert
 from app.services.auth_events import extract_auth_event
@@ -18,6 +19,7 @@ def make_coverage(**overrides) -> OccurrenceCoverage:
         receipt_start_utc="2026-12-31T10:00:00.000000000Z",
         receipt_end_utc="2026-12-31T10:20:00.000000000Z",
         checkpoint_completed_until="2026-12-31T10:20:00.000000000Z",
+        checkpoint_covered_from="2026-12-31T10:00:00.000000000Z",
         window_in_progress=False,
         lateness_horizon_seconds=300,
         lateness_horizon_validated=True,
@@ -51,7 +53,7 @@ def ssh_record(
     else:
         orig = f"sshd[100]: Connection closed by authenticating user {user} {ip} port 50000 [preauth]"
     raw = {
-        "@timestamp": "2026-12-31T10:18:00.000000000Z",
+        "@timestamp": ts,
         "host": {"name": host},
         "source": {"ip": ip},
         "user": {"name": user},
@@ -215,12 +217,9 @@ class LinuxSshRuleTests(unittest.TestCase):
         self.assertFalse(_is_eligible_linux_ssh_primary(fake_entry))
 
         # Event receipt timestamp outside declared receipt bounds causes abstention.
-        outside_cov = make_coverage(
-            receipt_start_utc="2026-12-31T10:19:00Z",
-            receipt_end_utc="2026-12-31T10:20:00Z",
-        )
         tl = build_auth_timelines([ssh_record(i, f"2026-12-31T10:0{i}:00Z") for i in range(1, 6)])
-        res = evaluate_linux_ssh_rules(tl, outside_cov)
+        outside = replace(ssh_record(100, "2026-12-31T10:05:00Z"), original_receipt_timestamp="2026-12-31T10:20:00Z")
+        res = evaluate_linux_ssh_rules(build_auth_timelines([outside]), make_coverage())
         self.assertEqual(res.rule_status, "abstained")
         self.assertIn("event_outside_receipt_bounds", res.abstention_reasons)
 
@@ -229,7 +228,7 @@ class LinuxSshRuleTests(unittest.TestCase):
         r2 = evaluate_linux_ssh_rules(tl, make_coverage())
         self.assertEqual(r1.matches[0].match_id, r2.matches[0].match_id)
         self.assertTrue(r1.matches[0].match_id.startswith("case:"))
-        self.assertEqual(r1.matches[0].rule_version, "1")
+        self.assertEqual(r1.matches[0].rule_version, "2")
 
     def test_multiple_disjoint_failure_bursts_emit_deterministic_matches(self):
         records = [ssh_record(i, f"2026-12-31T10:01:0{i}Z") for i in range(1, 6)]
@@ -237,6 +236,52 @@ class LinuxSshRuleTests(unittest.TestCase):
         result = evaluate_linux_ssh_rules(build_auth_timelines(records), make_coverage())
         self.assertEqual([m.rule_id for m in result.matches], ["CORR-001", "CORR-001"])
         self.assertNotEqual(result.matches[0].match_id, result.matches[1].match_id)
+
+    def test_success_uses_only_earlier_failures_even_with_an_overlapping_window(self):
+        records = [ssh_record(i, f"2026-12-31T10:01:0{i}Z") for i in range(1, 6)]
+        records.extend([
+            ssh_record(6, "2026-12-31T10:02:00Z", action="accepted-password", outcome="success"),
+            ssh_record(7, "2026-12-31T10:03:00Z"),
+            ssh_record(8, "2026-12-31T10:04:00Z", action="accepted-password", outcome="success"),
+        ])
+        matches = evaluate_linux_ssh_rules(build_auth_timelines(records), make_coverage()).matches
+        self.assertEqual([match.rule_id for match in matches], ["CORR-001", "CORR-002"])
+        self.assertEqual(matches[1].supporting_alert_ids, (1, 2, 3, 4, 5, 6))
+        tied = records[:4] + [records[5], ssh_record(5, "2026-12-31T10:02:00Z")]
+        self.assertEqual([m.rule_id for m in evaluate_linux_ssh_rules(build_auth_timelines(tied), make_coverage()).matches], ["CORR-001"])
+
+    def test_case_identity_survives_added_corroboration_and_burst_extension(self):
+        records = [ssh_record(i, f"2026-12-31T10:01:0{i}Z", eid=f"event-{i}") for i in range(1, 6)]
+        initial = evaluate_linux_ssh_rules(build_auth_timelines(records), make_coverage()).matches[0]
+        later = records + [ssh_record(99, "2026-12-31T10:01:05Z", eid="event-5"), ssh_record(6, "2026-12-31T10:01:06Z")]
+        updated = evaluate_linux_ssh_rules(build_auth_timelines(later), make_coverage()).matches[0]
+        self.assertEqual(initial.match_id, updated.match_id)
+        self.assertIn(99, updated.supporting_alert_ids)
+        self.assertNotIn(6, updated.supporting_alert_ids)
+        changed_followup = evaluate_linux_ssh_rules(build_auth_timelines(records), make_coverage(), followup_window_seconds=60)
+        self.assertEqual(initial.match_id, changed_followup.matches[0].match_id)
+
+    def test_coverage_lower_bound_scan_scope_and_operational_override_fail_closed(self):
+        records = [ssh_record(i, f"2026-12-31T10:01:0{i}Z") for i in range(1, 6)]
+        timeline = build_auth_timelines(records)
+        for overrides, reason in (
+            ({"checkpoint_covered_from": None}, "missing_checkpoint_start"),
+            ({"checkpoint_covered_from": "2026-12-31T10:00:01Z"}, "incomplete_checkpoint_start"),
+            ({"receipt_start_utc": "2026-12-31T10:00:01Z"}, "incomplete_receipt_start"),
+            ({"origin": "unknown"}, "unsupported_telemetry_origin"),
+        ):
+            result = evaluate_linux_ssh_rules(timeline, make_coverage(**overrides))
+            self.assertIn(reason, result.abstention_reasons)
+            self.assertFalse(result.matches)
+        scoped = replace(timeline, scan_scope=("synthetic", "different"))
+        self.assertIn("coverage_scope_mismatch", evaluate_linux_ssh_rules(scoped, make_coverage()).abstention_reasons)
+        result = evaluate_linux_ssh_rules(timeline, make_coverage(origin="operational"), allow_operational=True)
+        self.assertFalse(result.operational_evaluation_enabled)
+        self.assertIn("operational_evaluation_disabled", result.abstention_reasons)
+        missing = build_auth_timelines([replace(records[0], original_receipt_timestamp=None)])
+        self.assertIn("invalid_receipt_timestamp", evaluate_linux_ssh_rules(missing, make_coverage()).abstention_reasons)
+        late = build_auth_timelines([replace(records[0], original_receipt_timestamp="2026-12-31T10:07:00Z")])
+        self.assertIn("observed_lateness_outside_coverage", evaluate_linux_ssh_rules(late, make_coverage()).abstention_reasons)
 
 
 if __name__ == "__main__":

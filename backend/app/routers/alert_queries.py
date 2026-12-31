@@ -68,6 +68,10 @@ def alert_agents(db: Session = Depends(get_db)):
 
 @router.get("/dashboard", response_model=DashboardSummary)
 def dashboard(db: Session = Depends(get_db)):
+    case_total, case_unreviewed = db.execute(select(
+        func.count(CorrelationCase.id),
+        func.count(case((CorrelationCase.analyst_disposition == "unreviewed", 1))),
+    )).one()
     severity_counts = Counter()
     origin_counts = Counter()
     groups = db.execute(
@@ -86,11 +90,8 @@ def dashboard(db: Session = Depends(get_db)):
             .join(Alert, Alert.id == Investigation.alert_id)
         ),
         "recent_alerts": db.scalars(alert_list_query.order_by(*alert_order).limit(5)).all(),
-        "correlation_cases": db.scalar(select(func.count(CorrelationCase.id))) or 0,
-        "unreviewed_correlation_cases": db.scalar(
-            select(func.count(CorrelationCase.id))
-            .where(CorrelationCase.analyst_disposition == "unreviewed")
-        ) or 0,
+        "correlation_cases": case_total,
+        "unreviewed_correlation_cases": case_unreviewed,
     }
 
 
@@ -98,7 +99,9 @@ def dashboard(db: Session = Depends(get_db)):
 def wazuh_sources(db: Session = Depends(get_db)):
     """Read-only view of persisted Wazuh connector checkpoints. Never contacts Wazuh."""
     rows = db.scalars(
-        select(WazuhCheckpoint).order_by(WazuhCheckpoint.source_key).limit(50)
+        select(WazuhCheckpoint).options(defer(WazuhCheckpoint.pit_id), defer(WazuhCheckpoint.cursor),
+                                        defer(WazuhCheckpoint.query_identity))
+        .order_by(WazuhCheckpoint.source_key).limit(50)
     ).all()
     return [
         {

@@ -4,7 +4,7 @@ const RULE_NAME_MAP: Record<string, string> = {
 }
 
 const COVERAGE_LABELS: Record<string, string> = {
-  complete_ingested_findings_only: 'Ingested findings complete (endpoint telemetry not guaranteed)',
+  complete_ingested_findings_only: 'Declared finding-window coverage',
   insufficient: 'Insufficient coverage — evaluation abstained',
 }
 

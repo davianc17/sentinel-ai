@@ -2,8 +2,10 @@
 
 import logging
 from datetime import datetime, timezone
+from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
+from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, defer
@@ -18,6 +20,7 @@ from app.schemas import (
     TelemetryOrigin,
 )
 from app.services.auth_events import extract_auth_event
+from app.services.correlation_cases import MAX_CASE_EVIDENCE
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +35,24 @@ RULE_NAMES = {
     "CORR-001": "Repeated SSH password failures",
     "CORR-002": "SSH password failures followed by success",
 }
+MAX_CASE_ID = 2**63 - 1
+MAX_COMPANION_CANDIDATES = 200
+MAX_REVIEW_BYTES = 128 * 1024
+Disposition = Literal["benign", "suspicious", "confirmed", "inconclusive", "unreviewed"]
+
+
+async def read_case_review(request: Request) -> CorrelationReviewUpdate:
+    if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/json":
+        raise HTTPException(status_code=415, detail="Expected a JSON review")
+    data = bytearray()
+    async for chunk in request.stream():
+        if len(data) + len(chunk) > MAX_REVIEW_BYTES:
+            raise HTTPException(status_code=413, detail="Correlation case review is too large")
+        data.extend(chunk)
+    try:
+        return CorrelationReviewUpdate.model_validate_json(data)
+    except ValidationError:
+        raise HTTPException(status_code=422, detail="Invalid correlation case review") from None
 
 
 def _serialize_case_summary(case: CorrelationCase) -> dict:
@@ -63,23 +84,21 @@ def _serialize_case_summary(case: CorrelationCase) -> dict:
 @router.get("", response_model=CorrelationCasePage)
 def list_correlation_cases(
     limit: int = Query(50, ge=1, le=200),
-    cursor: int | None = Query(None, ge=1),
-    rule_id: str | None = Query(None, max_length=32),
+    cursor: int | None = Query(None, ge=1, le=MAX_CASE_ID),
+    rule_id: Literal["CORR-001", "CORR-002"] | None = None,
     origin: TelemetryOrigin | None = None,
-    disposition: str | None = Query(None, max_length=30),
+    disposition: Disposition | None = None,
     db: Session = Depends(get_db),
 ):
-    query = select(CorrelationCase)
+    query = select(CorrelationCase).options(defer(CorrelationCase.supporting_alert_ids),
+                                           defer(CorrelationCase.supporting_finding_ids))
     if rule_id:
-        query = query.where(CorrelationCase.rule_id == rule_id.strip().upper())
+        query = query.where(CorrelationCase.rule_id == rule_id)
     if origin:
         query = query.where(CorrelationCase.origin == origin)
     if disposition:
-        query = query.where(CorrelationCase.analyst_disposition == disposition.strip().lower())
+        query = query.where(CorrelationCase.analyst_disposition == disposition)
     if cursor is not None:
-        exists = db.scalar(select(CorrelationCase.id).where(CorrelationCase.id == cursor))
-        if exists is None:
-            raise HTTPException(status_code=400, detail="Invalid correlation case cursor")
         query = query.where(CorrelationCase.id < cursor)
 
     rows = db.scalars(query.order_by(CorrelationCase.id.desc()).limit(limit + 1)).all()
@@ -91,21 +110,37 @@ def list_correlation_cases(
 
 
 @router.get("/{case_id}", response_model=CorrelationCaseDetail)
-def get_correlation_case(case_id: int, db: Session = Depends(get_db)):
+def get_correlation_case(case_id: int = Path(ge=1, le=MAX_CASE_ID), db: Session = Depends(get_db)):
     case = db.get(CorrelationCase, case_id)
     if not case:
         raise HTTPException(status_code=404, detail="Correlation case not found")
 
-    alert_ids = [aid for aid in (case.supporting_alert_ids or []) if isinstance(aid, int)][:500]
+    stored_alert_ids = case.supporting_alert_ids if isinstance(case.supporting_alert_ids, list) else []
+    stored_finding_ids = case.supporting_finding_ids if isinstance(case.supporting_finding_ids, list) else []
+    alert_ids = [aid for aid in stored_alert_ids[:MAX_CASE_EVIDENCE] if type(aid) is int and 0 < aid <= MAX_CASE_ID]
+    finding_ids = {fid for fid in stored_finding_ids[:MAX_CASE_EVIDENCE] if isinstance(fid, str)}
+    pairs = None
+    if case.rule_version == "2":
+        pairs = {
+            aid: fid for aid, fid in zip(stored_alert_ids[:MAX_CASE_EVIDENCE], stored_finding_ids[:MAX_CASE_EVIDENCE])
+            if type(aid) is int and isinstance(fid, str)
+        }
     evidence_items = []
+    evidence_keys: set[str] = set()
     if alert_ids:
         alerts = db.scalars(
             select(Alert)
             .options(defer(Alert.raw_document))
-            .where(Alert.id.in_(alert_ids))
-        ).all()
+            .where(Alert.id.in_(alert_ids), Alert.origin == case.origin, Alert.source_key == case.source_key)
+            .execution_options(yield_per=1)
+        )
         for alert in alerts:
+            if alert.event_id not in finding_ids or (pairs is not None and pairs.get(alert.id) != alert.event_id):
+                continue
             rec = extract_auth_event(alert)
+            evidence_keys.update(rec.reference_keys)
+            if rec.event_identity_key:
+                evidence_keys.add(rec.event_identity_key)
             evidence_items.append({
                 "alert_id": alert.id,
                 "finding_event_id": alert.event_id,
@@ -127,6 +162,8 @@ def get_correlation_case(case_id: int, db: Session = Depends(get_db)):
     # Load related PAM companion evidence separately (bounded, same scope).
     # Never implies one-to-one pairing with primary records.
     companion_items = []
+    companion_scan_truncated = False
+    seen_companions: set[str] = set()
     companion_candidates = db.scalars(
         select(Alert)
         .options(defer(Alert.raw_document))
@@ -136,12 +173,17 @@ def get_correlation_case(case_id: int, db: Session = Depends(get_db)):
             Alert.id.notin_(alert_ids) if alert_ids else True,
         )
         .order_by(Alert.id.desc())
-        .limit(200)
-    ).all()
-    for alert in companion_candidates:
+        .limit(MAX_COMPANION_CANDIDATES + 1)
+        .execution_options(yield_per=1)
+    )
+    for index, alert in enumerate(companion_candidates):
+        if index == MAX_COMPANION_CANDIDATES:
+            companion_scan_truncated = True
+            break
         rec = extract_auth_event(alert)
-        if rec.auth_role != "companion":
+        if rec.auth_role != "companion" or not rec.event_identity_key:
             continue
+        keys = {*rec.reference_keys, rec.event_identity_key}
         if (
             rec.destination_host.value != case.destination_host
             or rec.source_ip.value != case.source_ip
@@ -150,7 +192,8 @@ def get_correlation_case(case_id: int, db: Session = Depends(get_db)):
             continue
         if rec.event_time_utc_nanos and (
             case.occurrence_start <= rec.event_time_utc_nanos <= case.occurrence_end
-        ):
+        ) and keys.isdisjoint(evidence_keys) and keys.isdisjoint(seen_companions):
+            seen_companions.update(keys)
             companion_items.append({
                 "alert_id": alert.id,
                 "finding_event_id": alert.event_id,
@@ -165,37 +208,45 @@ def get_correlation_case(case_id: int, db: Session = Depends(get_db)):
                 "outcome": rec.outcome,
                 "mechanism": rec.mechanism,
             })
+    companion_candidates.close()
     companion_items.sort(
         key=lambda item: (item["event_time_utc_nanos"] or item["normalized_timestamp"], item["alert_id"])
     )
 
     return {
         **_serialize_case_summary(case),
-        "supporting_alert_ids": list(case.supporting_alert_ids or []),
-        "supporting_finding_ids": list(case.supporting_finding_ids or []),
+        "supporting_alert_ids": [item["alert_id"] for item in evidence_items],
+        "supporting_finding_ids": [item["finding_event_id"] for item in evidence_items],
         "supporting_evidence": evidence_items,
         "companion_evidence": companion_items,
+        "supporting_evidence_incomplete": len(evidence_items) != len(stored_alert_ids)
+            or len(evidence_items) != len(stored_finding_ids) or not evidence_items,
+        "companion_scan_truncated": companion_scan_truncated,
         "caveat": _CAVEAT,
     }
 
 
-@router.patch("/{case_id}/review", response_model=CorrelationCaseSummary)
+@router.patch("/{case_id}/review", response_model=CorrelationCaseSummary, openapi_extra={
+    "requestBody": {"required": True, "content": {"application/json": {"schema": CorrelationReviewUpdate.model_json_schema()}}},
+})
 def update_correlation_case_review(
-    case_id: int,
-    review: CorrelationReviewUpdate,
+    case_id: int = Path(ge=1, le=MAX_CASE_ID),
+    review: CorrelationReviewUpdate = Depends(read_case_review),
     db: Session = Depends(get_db),
 ):
     case = db.get(CorrelationCase, case_id)
     if not case:
         raise HTTPException(status_code=404, detail="Correlation case not found")
     case.analyst_disposition = review.analyst_disposition
-    case.analyst_notes = review.analyst_notes
+    if "analyst_notes" in review.model_fields_set:
+        case.analyst_notes = review.analyst_notes
     case.updated_at = datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
     try:
+        db.flush()
+        response = _serialize_case_summary(case)
         db.commit()
-        db.refresh(case)
     except SQLAlchemyError as error:
         db.rollback()
         logger.error("Correlation case review storage failure (%s)", type(error).__name__)
         raise HTTPException(status_code=503, detail="Unable to save correlation case review") from None
-    return _serialize_case_summary(case)
+    return response

@@ -19,15 +19,18 @@ export default function Correlations() {
   const [origin, setOrigin] = useState('')
   const [disposition, setDisposition] = useState('')
   const [selectedId, setSelectedId] = useState<number | null>(null)
-  const [detail, setDetail] = useState<CorrelationCaseDetail | null>(null)
+  const [loadedDetail, setDetail] = useState<CorrelationCaseDetail | null>(null)
+  const [failedDetailId, setFailedDetailId] = useState<number | null>(null)
   const [loadingList, setLoadingList] = useState(true)
-  const [loadingDetail, setLoadingDetail] = useState(false)
+  const [listRevision, setListRevision] = useState(0)
   const [error, setError] = useState('')
   const [reviewDisposition, setReviewDisposition] = useState('unreviewed')
   const [reviewNotes, setReviewNotes] = useState('')
   const [saving, setSaving] = useState(false)
 
   const cursor = cursors.at(-1) ?? null
+  const detail = loadedDetail?.id === selectedId ? loadedDetail : null
+  const loadingDetail = selectedId !== null && !detail && failedDetailId !== selectedId
 
   useEffect(() => {
     const controller = new AbortController()
@@ -36,10 +39,12 @@ export default function Correlations() {
         if (controller.signal.aborted) return
         setPage(result)
         setError('')
-        setSelectedId(prev => (prev === null && result.items.length > 0 ? result.items[0].id : prev))
+        setSelectedId(prev => result.items.some(item => item.id === prev) ? prev : (result.items[0]?.id ?? null))
       })
       .catch(err => {
         if (!controller.signal.aborted) {
+          setPage(null)
+          setSelectedId(null)
           setError(err instanceof Error ? err.message : 'Failed to load correlation cases')
         }
       })
@@ -47,51 +52,63 @@ export default function Correlations() {
         if (!controller.signal.aborted) setLoadingList(false)
       })
     return () => controller.abort()
-  }, [ruleId, origin, disposition, cursor])
+  }, [ruleId, origin, disposition, cursor, listRevision])
 
   useEffect(() => {
     if (selectedId === null) return
-    let active = true
-    api.getCorrelationCase(selectedId)
+    const controller = new AbortController()
+    api.getCorrelationCase(selectedId, controller.signal)
       .then(item => {
-        if (!active) return
+        if (controller.signal.aborted) return
+        setFailedDetailId(null)
         setDetail(item)
         setReviewDisposition(item.analyst_disposition)
         setReviewNotes(item.analyst_notes || '')
       })
       .catch(err => {
-        if (active) setError(err instanceof Error ? err.message : 'Failed to load case detail')
+        if (!controller.signal.aborted) {
+          setFailedDetailId(selectedId)
+          setError(err instanceof Error ? err.message : 'Failed to load case detail')
+        }
       })
-      .finally(() => {
-        if (active) setLoadingDetail(false)
-      })
-    return () => { active = false }
+    return () => controller.abort()
   }, [selectedId])
 
   function selectCase(id: number) {
     if (id === selectedId) return
-    setLoadingDetail(true)
+    setFailedDetailId(null)
+    setDetail(null)
     setSelectedId(id)
   }
 
   function resetFilters(setter: (v: string) => void, value: string) {
-    setLoadingList(true)
-    setDetail(null)
-    setSelectedId(null)
-    setCursors([])
+    navigateList([])
     setter(value)
   }
 
+  function navigateList(nextCursors: number[]) {
+    setLoadingList(true)
+    setSelectedId(null)
+    setDetail(null)
+    setFailedDetailId(null)
+    setCursors(nextCursors)
+  }
+
   async function saveReview() {
-    if (selectedId === null) return
+    if (!detail || saving) return
     setSaving(true)
     setError('')
     try {
-      const updated = await api.updateCorrelationCaseReview(selectedId, {
+      const updated = await api.updateCorrelationCaseReview(detail.id, {
         analyst_disposition: reviewDisposition,
         analyst_notes: reviewNotes,
       })
-      setDetail(prev => prev ? { ...prev, ...updated } : prev)
+      if (disposition && updated.analyst_disposition !== disposition) {
+        navigateList([])
+        setListRevision(previous => previous + 1)
+        return
+      }
+      setDetail(prev => prev?.id === updated.id ? { ...prev, ...updated } : prev)
       setPage(prev => prev ? {
         ...prev,
         items: prev.items.map(item => item.id === updated.id ? updated : item),
@@ -133,7 +150,7 @@ export default function Correlations() {
 
       <div className="flex flex-wrap gap-3">
         <select
-          value={ruleId}
+          value={ruleId} disabled={saving}
           aria-label="Filter by rule"
           onChange={e => resetFilters(setRuleId, e.target.value)}
           className="rounded-lg border border-slate-700 bg-[#0d1524] px-3 py-2 text-sm"
@@ -143,7 +160,7 @@ export default function Correlations() {
           <option value="CORR-002">CORR-002</option>
         </select>
         <select
-          value={origin}
+          value={origin} disabled={saving}
           aria-label="Filter by origin"
           onChange={e => resetFilters(setOrigin, e.target.value)}
           className="rounded-lg border border-slate-700 bg-[#0d1524] px-3 py-2 text-sm"
@@ -154,7 +171,7 @@ export default function Correlations() {
           <option value="unknown">Unknown</option>
         </select>
         <select
-          value={disposition}
+          value={disposition} disabled={saving}
           aria-label="Filter by disposition"
           onChange={e => resetFilters(setDisposition, e.target.value)}
           className="rounded-lg border border-slate-700 bg-[#0d1524] px-3 py-2 text-sm"
@@ -178,9 +195,10 @@ export default function Correlations() {
             <p className="p-6 text-sm text-slate-500">No persisted correlation cases match your filters.</p>
           )}
           <div className="divide-y divide-slate-800">
-            {items.map(item => (
+            {!loadingList && items.map(item => (
               <button
                 key={item.id}
+                disabled={saving}
                 onClick={() => selectCase(item.id)}
                 className={`w-full p-4 text-left hover:bg-slate-800/40 ${
                   selectedId === item.id ? 'bg-cyan-500/10' : ''
@@ -214,8 +232,8 @@ export default function Correlations() {
           <div className="flex items-center justify-between border-t border-slate-800 px-4 py-3 text-xs text-slate-400">
             <span>Page {cursors.length + 1}</span>
             <div className="flex gap-3 text-cyan-400">
-              <button type="button" disabled={!cursors.length || loadingList} onClick={() => setCursors(cursors.slice(0, -1))} className="disabled:text-slate-600">Previous</button>
-              <button type="button" disabled={page?.next_cursor === null || page === null || loadingList} onClick={() => { if (page?.next_cursor !== null && page) setCursors([...cursors, page.next_cursor]) }} className="disabled:text-slate-600">Next</button>
+              <button type="button" disabled={!cursors.length || loadingList || saving} onClick={() => navigateList(cursors.slice(0, -1))} className="disabled:text-slate-600">Previous</button>
+              <button type="button" disabled={page?.next_cursor === null || page === null || loadingList || saving} onClick={() => { if (page?.next_cursor !== null && page) navigateList([...cursors, page.next_cursor]) }} className="disabled:text-slate-600">Next</button>
             </div>
           </div>
         </section>
@@ -257,14 +275,15 @@ export default function Correlations() {
               </div>
 
               <div className="rounded-xl border border-slate-800 bg-[#0d1524] p-5">
-                <h4 className="mb-1 font-semibold text-white">Primary Threshold-Contributing Records ({detail.supporting_evidence.length})</h4>
-                <p className="mb-4 text-xs text-slate-400">Ordered chronologically by exact occurrence timestamp.</p>
+                <h4 className="mb-1 font-semibold text-white">Supporting Findings ({detail.supporting_evidence.length})</h4>
+                <p className="mb-4 text-xs text-slate-400">Multiple findings can support one observed record. Receipt time is shown when occurrence time is unavailable.</p>
+                {detail.supporting_evidence_incomplete && <p className="mb-4 text-xs text-amber-300">Some saved finding references could not be verified.</p>}
                 <div className="space-y-3">
                   {detail.supporting_evidence.map(ev => (
                     <div key={ev.alert_id} className="rounded-lg border border-slate-800 bg-[#080e19] p-3 text-xs">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="text-slate-300" title={ev.event_time_utc_nanos || ev.normalized_timestamp}>
-                          {formatReadableUtc(ev.event_time_utc_nanos || ev.normalized_timestamp)}
+                          {formatReadableUtc(ev.event_time_utc_nanos || ev.normalized_timestamp)}{!ev.event_time_utc_nanos && ' (receipt)'}
                         </span>
                         <div className="flex items-center gap-2">
                           <span className="rounded bg-cyan-500/15 px-2 py-0.5 text-cyan-300">{authRoleLabel(ev.auth_role)}</span>
@@ -284,6 +303,7 @@ export default function Correlations() {
                 </div>
               </div>
 
+              {detail.companion_scan_truncated && <p className="text-xs text-amber-300">The bounded companion search was incomplete. More related findings may exist.</p>}
               {(detail.companion_evidence?.length ?? 0) > 0 && (
                 <details className="rounded-xl border border-slate-800 bg-[#0d1524] p-5">
                   <summary className="cursor-pointer font-semibold text-white">
@@ -315,7 +335,7 @@ export default function Correlations() {
                 <h4 className="font-semibold text-white">Analyst Disposition</h4>
                 <label className="mt-3 block text-xs text-slate-400">
                   Disposition
-                  <select value={reviewDisposition} onChange={e => setReviewDisposition(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-700 bg-[#080e19] px-3 py-2 text-sm text-slate-200">
+                  <select disabled={saving} value={reviewDisposition} onChange={e => setReviewDisposition(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-700 bg-[#080e19] px-3 py-2 text-sm text-slate-200">
                     <option value="unreviewed">Unreviewed</option>
                     <option value="benign">Benign</option>
                     <option value="suspicious">Suspicious</option>
@@ -325,7 +345,7 @@ export default function Correlations() {
                 </label>
                 <label className="mt-3 block text-xs text-slate-400">
                   Notes
-                  <textarea value={reviewNotes} maxLength={10000} rows={3} onChange={e => setReviewNotes(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-700 bg-[#080e19] p-3 text-sm text-slate-200" />
+                  <textarea disabled={saving} value={reviewNotes} maxLength={10000} rows={3} onChange={e => setReviewNotes(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-700 bg-[#080e19] p-3 text-sm text-slate-200" />
                 </label>
                 <button onClick={() => void saveReview()} disabled={saving} className="mt-3 rounded-lg bg-cyan-500 px-4 py-2 text-sm font-semibold text-slate-950 disabled:opacity-50">
                   {saving ? 'Saving...' : 'Save case review'}

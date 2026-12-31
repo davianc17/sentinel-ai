@@ -158,6 +158,7 @@ class AuthEventRecord:
     client_port: int | None = None
     reference_keys: tuple[str, ...] = ()
     occurrence_precision: int = 9
+    original_receipt_timestamp: str | None = None
 
 
 def _clean_text(value: object) -> str | None:
@@ -975,4 +976,5 @@ def extract_auth_event(
         client_port=linux.port if linux else None,
         occurrence_precision=precision,
         reference_keys=references,
+        original_receipt_timestamp=alert.original_timestamp,
     )

@@ -223,7 +223,7 @@ Private security evidence, local databases, environment configuration, and devel
 
 ## Roadmap
 
-- Start a narrow, deterministic event-correlation workflow after design approval.
+- Validate occurrence coverage and activation safeguards before enabling operational correlation. The current Linux SSH evaluator and case workflow are verified with synthetic fixtures. [Correlation audit](docs/correlation-foundation.md#consolidated-release-audit-over-7d23154)
 - Evaluate a real local model on synthetic findings and review semantic support and uncertainty.
 - Add shared deployment safeguards, including access control, evidence auditing, retention, and documented backup and restore.
 

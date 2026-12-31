@@ -95,6 +95,8 @@ class TimelineBuildResult:
     excluded_groups: tuple[ExcludedEventGroup, ...]
     truncated: bool
     alerts_scanned: int
+    scan_scope: tuple[str, str] | None = None
+    occurrence_window: tuple[str, str] | None = None
 
 
 def _group_by_event(records: list[AuthEventRecord]) -> list[list[AuthEventRecord]]:
@@ -129,6 +131,7 @@ def build_auth_timelines(
     *,
     truncated: bool = False,
     window: tuple[str, str] | None = None,
+    scan_scope: tuple[str, str] | None = None,
 ) -> TimelineBuildResult:
     ordered_records = sorted(records, key=lambda rec: (rec.origin, rec.source_key, rec.alert_id))
     excluded_non_auth = 0
@@ -211,7 +214,8 @@ def build_auth_timelines(
         ))), target_sid=scope[-1] or None)
         for scope, entries in sorted(entries_by_scope.items())
     )
-    return TimelineBuildResult(timelines, excluded_non_auth, tuple(excluded_groups), truncated, len(ordered_records))
+    return TimelineBuildResult(timelines, excluded_non_auth, tuple(excluded_groups), truncated,
+                               len(ordered_records), scan_scope, window)
 
 
 def load_auth_candidate_alerts(
@@ -230,7 +234,7 @@ def load_auth_candidate_alerts(
         select(Alert)
         .options(load_only(
             Alert.id, Alert.origin, Alert.source_key, Alert.event_id, Alert.raw_data,
-            Alert.integration, Alert.event_code, Alert.normalized_timestamp,
+            Alert.integration, Alert.event_code, Alert.normalized_timestamp, Alert.original_timestamp,
             Alert.source_ip, Alert.hostname, Alert.agent_name,
             raiseload=True,
         ))
@@ -270,4 +274,5 @@ def build_auth_timelines_from_db(
         ),
         truncated=truncated,
         window=(start, end),
+        scan_scope=(origin, source_key),
     )

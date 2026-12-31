@@ -239,9 +239,12 @@ class CorrelationCaseDetail(CorrelationCaseSummary):
     supporting_finding_ids: list[str]
     supporting_evidence: list[CorrelationEvidenceItem]
     companion_evidence: list[CorrelationEvidenceItem] = Field(default_factory=list)
+    supporting_evidence_incomplete: bool = False
+    companion_scan_truncated: bool = False
     caveat: str
 
 
 class CorrelationReviewUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     analyst_disposition: Literal["benign", "suspicious", "confirmed", "inconclusive", "unreviewed"]
     analyst_notes: str = Field(default="", max_length=10_000)

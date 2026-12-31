@@ -238,3 +238,47 @@ zero unintended rows and recognized 40/40 findings as duplicates. This is
 one paired run with no warmups or performance baseline. It measured neither
 latency nor throughput. The private dataset cannot be published, and changes
 in upstream retention or indexing can change a rerun's counts.
+
+## December 31, 2026 — Consolidated correlation audit
+
+Measurements used the audit worktree based on `7d23154` on Windows 11 build
+26300, Python 3.12.10, SQLite 3.49.1, and SQLAlchemy 2.1.10. Inputs were
+generated locally. The evaluator ran in memory and the dashboard benchmark used
+isolated in-memory SQLite.
+
+From `backend`:
+
+```powershell
+.\.venv\Scripts\python.exe -B evaluate_auth_rules.py --sizes 100 1000 5000 --runs 10 --warmups 2
+.\.venv\Scripts\python.exe -B benchmark_dashboard.py --sizes 100 1000 5000 --runs 3 --warmups 1
+```
+
+The evaluator matched all 13 labeled synthetic scenarios, with seven expected
+matches returned, zero extra or missing matches, and four expected abstentions.
+The benchmark times evaluation of a prepared timeline, with ten samples per
+size and two warmups. P95 uses inclusive interpolation. This is a small sample
+and excludes extraction, storage, HTTP, and model inference. Rule v2 changes
+the match semantics, so the timings are a new baseline with no improvement
+claim over the historical evaluator run.
+
+| Generated records | Matches | Median | P95 | Max |
+|---:|---:|---:|---:|---:|
+| 100 | 15 | 2.412 ms | 2.826 ms | 3.104 ms |
+| 1,000 | 20 | 21.292 ms | 22.744 ms | 23.039 ms |
+| 5,000 | 20 | 103.880 ms | 115.348 ms | 119.887 ms |
+
+The dashboard benchmark compared the reconstructed legacy query path with the
+current dashboard over the same alerts and one investigation per four alerts.
+It used three measured runs per path, one warmup, and alternating run order.
+SQLite contained zero correlation cases, so the result measures query count
+and existing metric parity, with no claim about a populated case table.
+
+| Alerts | Legacy → current SELECTs | SELECTs reduced | Legacy → current median |
+|---:|---:|---:|---:|
+| 100 | 201 → 5 | 196 (97.51%) | 20.236 → 0.817 ms |
+| 1,000 | 2,001 → 5 | 1,996 (99.75%) | 215.210 → 1.058 ms |
+| 5,000 | 10,001 → 5 | 9,996 (99.95%) | 1,033.612 → 2.235 ms |
+
+Schema v7 adds one dashboard aggregate query for both case counters. The audit
+combined two separate case queries into that query. Historical dashboard
+measurements before the case counters remain recorded separately.

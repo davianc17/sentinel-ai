@@ -84,7 +84,7 @@ The [isolated revalidation](authentication-validation.md#isolated-identity-reval
 
 These requirements are a proposed contract. The bounded reader and receipt checkpoint do not enforce it. Operational rule activation remains disabled.
 
-## Milestone 2 — Pure Linux SSH rule evaluator (implemented, uncommitted)
+## Milestone 2 — Initial pure Linux SSH rule evaluator
 
 Added [auth_rules.py](../backend/app/services/auth_rules.py) and [test_auth_rules.py](../backend/test_auth_rules.py) on `refactor/engineering-quality` over `7a0c044`:
 
@@ -106,10 +106,16 @@ Committed locally on `refactor/engineering-quality` (`2d8120c`, `f058e39`, `f2d2
 - **Persistent correlation cases (SQLite schema v7):** Added `CorrelationCase` ([models.py](../backend/app/models.py)), idempotent v6→v7 migration ([migrations.py](../backend/app/migrations.py)), and atomic replay-safe `persist_rule_matches()` ([correlation_cases.py](../backend/app/services/correlation_cases.py)) that never overwrites analyst dispositions/notes. Kept strictly separate from AI `investigations`.
 - **API & React UI:** Added bounded paginated `GET /api/correlation-cases`, `GET /api/correlation-cases/{case_id}`, and `PATCH /api/correlation-cases/{case_id}/review` ([correlations.py](../backend/app/routers/correlations.py)), plus the `/correlations` dashboard page ([Correlations.tsx](../frontend/src/pages/Correlations.tsx)) displaying chronological primary/companion evidence, coverage limitations, origin badges, and non-compromise caveats.
 
-### Independent Review Checklist
+## Consolidated release audit over `7d23154`
 
-- [ ] Verify `mechanism=None` cannot enter `CORR-001` / `CORR-002`.
-- [ ] Verify `persist_rule_matches()` rollback on failure and analyst-disposition preservation on replay.
-- [ ] Verify `GET /api/correlation-cases` cursor pagination, filtering, and `PATCH .../review` allowlist validation.
-- [ ] Verify `/correlations` UI handles empty, loading, error, synthetic, and operational badges without claiming compromise.
-- [ ] Confirm operational rule evaluation remains disabled (`allow_operational=False`) and Windows threshold rules remain unimplemented.
+| Severity | Issue | Correction |
+|---|---|---|
+| High | A greedy failure burst could consume failures after a valid earlier success. Adding corroborating findings could change an existing case key. | Rule v2 uses rolling threshold crossings and finds the latest qualifying sequence strictly before each success. Each episode emits one failure match and at most one follow-up match. Keys use the applicable rule parameters and underlying events. Existing v1 cases and their reviews are retained as historical results. |
+| High | Caller-supplied coverage could omit the lower receipt boundary, and the evaluator's flag could permit operational processing. | Keep evaluation and new persistence synthetic-only. Require both receipt checkpoints as explicit synthetic inputs, check source and scan bounds where recorded, and validate exact original receipt timestamps and observed lateness for qualifying records. This remains a caller-supplied synthetic coverage contract. |
+| High | Persisted or stale case references could return records from another source. A review response could be applied to a different selection. | Validate stored references before persistence, restrict detail joins by provenance and v2 reference pairs, and mark unavailable evidence. Clear detail on selection or page changes, cancel obsolete requests, and apply review results only to the saved case. |
+| Medium | API filters and IDs had weak validation, review bodies could be unbounded, and omitted notes could erase data. A companion search could silently omit older records. | Validate IDs and filter values, bound review bodies, preserve omitted notes, stream bounded evidence reads, deduplicate companions by explicit references, and disclose a capped companion search. |
+| Medium | The v6 upgrade could accept a pre-existing incompatible case table. Coverage, receipt and connector labels could overstate what was observed. | Validate the v7 table and uniqueness before advancing the version. Label declared coverage and distinguish finding and occurrence timestamps, saved connector checkpoints, and unavailable status. |
+
+The review tested migration rollback, replay and review preservation, provenance checks, bounded review and detail responses, rolling boundaries, and operational abstention. The UI verification used lint, type checks, existing frontend unit tests, and a production build. Browser interaction tests for the case page remain open. Short-lived read errors and legacy v1 provenance remain subject to the local deployment model. The companion search is a bounded, on-read context lookup and cannot certify completeness.
+
+Proceed with separately approved **synthetic-only AI design and evaluation**. Keep operational evaluation gated until there is source-attested occurrence coverage and a validated lateness policy, along with an approved replay and activation procedure. Shared deployment still needs API authentication and case/evidence authorization. The application currently exposes case reading and review, with no automatic or API-triggered evaluator.

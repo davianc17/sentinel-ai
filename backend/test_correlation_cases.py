@@ -1,6 +1,7 @@
 """Isolated SQLite and HTTP tests for Milestone 4/5 correlation cases."""
 
 import unittest
+from dataclasses import replace
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
@@ -32,7 +33,7 @@ def seed_ssh_alerts(db: Session) -> list[Alert]:
             f"for alice from 192.0.2.10 port 50000 ssh2"
         )
         raw = {
-            "@timestamp": "2026-12-31T10:18:00.000000000Z",
+            "@timestamp": ts,
             "host": {"name": "ub-01.example.test"},
             "source": {"ip": "192.0.2.10"},
             "user": {"name": "alice"},
@@ -77,6 +78,11 @@ class CorrelationCaseTests(IsolatedDatabase):
         self.client = self.enterContext(TestClient(app))
 
     def test_schema_v6_upgrades_to_v7_preserving_existing_tables(self):
+        with Session(self.engine) as db:
+            alerts = seed_ssh_alerts(db)
+            original_id = alerts[0].id
+            alerts[0].analyst_notes = "Preserve local analyst review"
+            db.commit()
         with self.engine.begin() as db:
             CorrelationCase.__table__.drop(db)
             db.exec_driver_sql("PRAGMA user_version = 6")
@@ -85,6 +91,18 @@ class CorrelationCaseTests(IsolatedDatabase):
         with self.engine.connect() as db:
             self.assertEqual(db.exec_driver_sql("PRAGMA user_version").scalar_one(), SCHEMA_VERSION)
             self.assertEqual(SCHEMA_VERSION, 7)
+            self.assertEqual(db.exec_driver_sql("SELECT analyst_notes FROM alerts WHERE id=?", (original_id,)).scalar_one(),
+                             "Preserve local analyst review")
+
+    def test_incompatible_case_schema_does_not_advance_v6(self):
+        with self.engine.begin() as db:
+            CorrelationCase.__table__.drop(db)
+            db.exec_driver_sql("CREATE TABLE correlation_cases (id INTEGER PRIMARY KEY)")
+            db.exec_driver_sql("PRAGMA user_version = 6")
+        with self.assertRaisesRegex(RuntimeError, "incompatible correlation case schema"):
+            migrate(self.engine)
+        with self.engine.connect() as db:
+            self.assertEqual(db.exec_driver_sql("PRAGMA user_version").scalar_one(), 6)
 
     def test_persist_is_idempotent_and_preserves_analyst_disposition(self):
         with Session(self.engine) as db:
@@ -137,7 +155,8 @@ class CorrelationCaseTests(IsolatedDatabase):
         self.assertEqual(len(filtered["items"]), 1)
         self.assertEqual(filtered["items"][0]["rule_id"], "CORR-002")
 
-        self.assertEqual(self.client.get("/api/correlation-cases", params={"cursor": 9999}).status_code, 400)
+        self.assertEqual(len(self.client.get("/api/correlation-cases", params={"cursor": 9999}).json()["items"]), 2)
+        self.assertEqual(self.client.get("/api/correlation-cases", params={"cursor": 2**63}).status_code, 422)
         self.assertEqual(self.client.get("/api/correlation-cases/9999").status_code, 404)
 
         case_id = p1["items"][0]["id"]
@@ -178,12 +197,44 @@ class CorrelationCaseTests(IsolatedDatabase):
                 persist_rule_matches(db, result)
             self.assertEqual(self.client.get("/api/correlation-cases").json()["items"], [])
 
+    def test_persistence_rejects_cross_scope_mismatches_and_operational_matches_atomically(self):
+        with Session(self.engine) as db:
+            alerts = seed_ssh_alerts(db)
+            results = evaluate_linux_ssh_rules(build_auth_timelines([extract_auth_event(a) for a in alerts]), make_coverage())
+            first, second = results.matches
+            for invalid in (replace(second, origin="operational"), replace(second, source_key="unrelated"),
+                            replace(second, supporting_finding_ids=("wrong",) + second.supporting_finding_ids[1:])):
+                with self.assertRaises(ValueError):
+                    persist_rule_matches(db, replace(results, matches=(first, invalid)))
+                self.assertEqual(self.client.get("/api/correlation-cases").json()["items"], [])
+
+    def test_detail_omits_mismatched_evidence_and_review_preserves_omitted_notes(self):
+        with Session(self.engine) as db:
+            alerts = seed_ssh_alerts(db)
+            results = evaluate_linux_ssh_rules(build_auth_timelines([extract_auth_event(a) for a in alerts]), make_coverage())
+            persist_rule_matches(db, results)
+            alerts[0].source_key = "different-source"
+            db.commit()
+        case_id = self.client.get("/api/correlation-cases").json()["items"][0]["id"]
+        url = f"/api/correlation-cases/{case_id}"
+        detail = self.client.get(url).json()
+        self.assertTrue(detail["supporting_evidence_incomplete"])
+        self.assertNotIn(1, detail["supporting_alert_ids"])
+        self.assertTrue(all(item["source_key"] == detail["source_key"] for item in detail["supporting_evidence"]))
+        self.assertEqual(self.client.patch(url + "/review", json={
+            "analyst_disposition": "benign", "analyst_notes": "Keep the notes",
+        }).status_code, 200)
+        self.assertEqual(self.client.patch(url + "/review", json={"analyst_disposition": "unreviewed"}).json()["analyst_notes"], "Keep the notes")
+        result = self.client.patch(url + "/review", json={"analyst_disposition": "benign", "analyst_notes": "x" * (130 * 1024)})
+        self.assertEqual(result.status_code, 413)
+        self.assertEqual(self.client.patch(url + "/review", content="{}").status_code, 415)
+
     def test_detail_exposes_rule_name_and_separate_pam_companions_and_dashboard_stats(self):
         with Session(self.engine) as db:
             alerts = seed_ssh_alerts(db)
             # Add a PAM companion inside bob/alice window.
             pam_raw = {
-                "@timestamp": "2026-12-31T10:18:00.000000000Z",
+                "@timestamp": "2026-12-31T10:02:00.000000100Z",
                 "host": {"name": "ub-01.example.test"},
                 "source": {"ip": "192.0.2.10"},
                 "user": {"name": "alice"},
@@ -205,6 +256,8 @@ class CorrelationCaseTests(IsolatedDatabase):
             vals = normalize_alert(pam_raw)
             vals["event_id"] = "finding:pam-1"
             db.add(Alert(origin="synthetic", source_key="linux-ssh-test", **vals))
+            vals["event_id"] = "finding:pam-copy"
+            db.add(Alert(origin="synthetic", source_key="linux-ssh-test", **vals))
             db.commit()
 
             result = evaluate_linux_ssh_rules(
@@ -223,6 +276,10 @@ class CorrelationCaseTests(IsolatedDatabase):
         self.assertEqual(len(detail["companion_evidence"]), 1)
         self.assertEqual(detail["companion_evidence"][0]["auth_role"], "companion")
         self.assertTrue(all(ev["auth_role"] == "primary_attempt" for ev in detail["supporting_evidence"]))
+        with patch("app.routers.correlations.MAX_COMPANION_CANDIDATES", 1):
+            bounded = self.client.get(f"/api/correlation-cases/{corr1['id']}").json()
+        self.assertTrue(bounded["companion_scan_truncated"])
+        self.assertEqual(len(bounded["companion_evidence"]), 1)
 
 
 if __name__ == "__main__":

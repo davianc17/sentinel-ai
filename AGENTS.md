@@ -609,3 +609,14 @@ made during this review.
   [acceptance record](docs/wazuh-live-acceptance.md) and [handoff](docs/handoff.md).
   The next development task is a separately approved deterministic correlation
   design using stored findings. No correlation code was added in this review.
+
+### Consolidated correlation audit over `7d23154`
+
+- Verified the synthetic Linux SSH evaluator, schema v7 persistence, case API,
+  and dashboard integration. Hardened rolling windows, match identity, evidence
+  scope, review writes, and the operational guard. Existing v1 cases and their
+  reviews are preserved. See the [correlation audit](docs/correlation-foundation.md#consolidated-release-audit-over-7d23154).
+- Keep operational evaluation and case creation disabled. Occurrence coverage,
+  source authorization, and a controlled activation procedure remain open.
+  Separately approved AI work remains synthetic-only. Use the
+  [handoff](docs/handoff.md) for verification results and remaining gates.

@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import statistics
 import time
+from collections import Counter
 from dataclasses import dataclass
 
 from app.services.auth_rules import evaluate_linux_ssh_rules
@@ -52,6 +53,13 @@ def build_scenarios() -> list[EvalScenario]:
             [ssh_record(1, "2026-12-31T10:00:30Z", action="accepted-password", outcome="success")]
             + [ssh_record(10 + i, f"2026-12-31T10:0{i}:00Z") for i in range(1, 6)],
             {}, "evaluated", ("CORR-001",),
+        ),
+        EvalScenario(
+            "pos_success_between_qualifying_failures_and_later_failure",
+            [ssh_record(i, f"2026-12-31T10:01:0{i}Z") for i in range(1, 6)]
+            + [ssh_record(20, "2026-12-31T10:02:00Z", action="accepted-password", outcome="success"),
+               ssh_record(21, "2026-12-31T10:03:00Z")],
+            {}, "evaluated", ("CORR-001", "CORR-002"),
         ),
         EvalScenario(
             "neg_boundary_300s_plus_1ns",
@@ -105,6 +113,7 @@ def build_scenarios() -> list[EvalScenario]:
 def run_evaluation() -> dict:
     scenarios = build_scenarios()
     tp = fp = fn = abstained_expected = abstained_actual = 0
+    mismatches = []
     for sc in scenarios:
         res = evaluate_linux_ssh_rules(
             build_auth_timelines(sc.records), make_coverage(**sc.coverage_overrides)
@@ -113,11 +122,13 @@ def run_evaluation() -> dict:
             abstained_expected += 1
         if res.rule_status == "abstained":
             abstained_actual += 1
-        actual = tuple(m.rule_id for m in res.matches)
-        exp_set, act_set = set(sc.expected_rules), set(actual)
-        tp += len(exp_set & act_set)
-        fp += len(act_set - exp_set)
-        fn += len(exp_set - act_set)
+        expected = Counter(sc.expected_rules)
+        actual = Counter(m.rule_id for m in res.matches)
+        if res.rule_status != sc.expected_status or actual != expected:
+            mismatches.append(sc.name)
+        tp += sum((expected & actual).values())
+        fp += sum((actual - expected).values())
+        fn += sum((expected - actual).values())
     precision = tp / (tp + fp) if (tp + fp) else 1.0
     recall = tp / (tp + fn) if (tp + fn) else 1.0
     return {
@@ -128,6 +139,7 @@ def run_evaluation() -> dict:
         "expected_abstentions": abstained_expected,
         "actual_abstentions": abstained_actual,
         "abstention_rate": round(abstained_actual / len(scenarios), 4),
+        "mismatches": mismatches,
     }
 
 
@@ -153,10 +165,13 @@ def run_benchmark(sizes: list[int], warmups: int, runs: int) -> None:
             t0 = time.perf_counter()
             res = evaluate_linux_ssh_rules(tl, cov)
             samples.append((time.perf_counter() - t0) * 1000.0)
+            if res.rule_status != "evaluated":
+                raise RuntimeError("Benchmark fixtures were not evaluated")
             match_count = len(res.matches)
+        p95 = statistics.quantiles(samples, n=20, method="inclusive")[18] if runs > 1 else samples[0]
         print(
             f"size={size} | matches={match_count} | "
-            f"median={statistics.median(samples):.3f}ms | max={max(samples):.3f}ms"
+            f"median={statistics.median(samples):.3f}ms | p95={p95:.3f}ms | max={max(samples):.3f}ms"
         )
 
 
@@ -166,7 +181,12 @@ def main() -> None:
     parser.add_argument("--warmups", type=int, default=2)
     parser.add_argument("--runs", type=int, default=10)
     args = parser.parse_args()
-    print("EVAL:", run_evaluation())
+    if min(args.sizes) < 1 or args.warmups < 0 or args.runs < 1:
+        parser.error("Use positive sizes and runs and nonnegative warmups")
+    evaluation = run_evaluation()
+    print("EVAL:", evaluation)
+    if evaluation["mismatches"]:
+        raise SystemExit(1)
     run_benchmark(args.sizes, args.warmups, args.runs)
 
 
