@@ -1,6 +1,6 @@
 # Wazuh 5.0 Findings Connector & Live Validation Procedure
 
-The connector is an opt-in local CLI for a self-hosted **Wazuh 5.0.0 / OpenSearch 3.6.0** indexer. It has been verified offline with mocked OpenSearch responses and temporary SQLite databases. Live ingestion remains operator-controlled and unexecuted by the agent. The FastAPI application starts without polling, and manual JSON import remains available.
+The connector is an opt-in local CLI for a self-hosted **Wazuh 5.0.0 / OpenSearch 3.6.0** indexer. Offline tests use mocked OpenSearch responses and temporary SQLite databases. On December 31, 2026, an operator completed a 40-finding historical ingestion and an identical replay with zero new inserts. A read-only SQLite check confirmed the final state. The FastAPI application starts without polling, and manual JSON import remains available. [Live acceptance record](wazuh-live-acceptance.md)
 
 ## Configuration
 
@@ -48,8 +48,11 @@ For `"pagination_mode": "pit"` against `wazuh-findings-v5-*` (and its backing in
 
 Scope these permissions to the selected streams and their backing indices. The
 connector does not call the shard-discovery API, list all PITs, or delete all
-PITs. The installed Security plugin's role enforcement and visibility of all
-approved targets still need an operator check. [OpenSearch 3.6 PIT API and permissions](https://docs.opensearch.org/3.6/api-reference/search-apis/point-in-time-api/)
+PITs. In the accepted deployment, a dedicated account searched all eight
+findings streams and created a PIT across eight shards with zero failures and
+no permission changes. Verify effective role scope and backing-index visibility
+for each installation. The trial verified successful access and did not audit
+denied operations. [OpenSearch 3.6 PIT API and permissions](https://docs.opensearch.org/3.6/api-reference/search-apis/point-in-time-api/)
 
 The default Wazuh AI assistant wildcard role grants broader access than the
 connector requires. Verify that the dedicated ingest identity receives only
@@ -78,7 +81,7 @@ virtual environment active and the approved route and TLS identity ready.
 1. **Choose an isolated database directory and credentials (never commit or paste passwords into JSON):**
    ```powershell
    $env:SENTINEL_DATA_DIR = "C:\path\to\isolated-validation-data"
-   $env:SENTINEL_WAZUH_USERNAME = "sentinel_ingest"
+   $env:SENTINEL_WAZUH_USERNAME = Read-Host "Wazuh read-only account username"
    $wazuhSecure = Read-Host "Wazuh password" -AsSecureString
    $wazuhBstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($wazuhSecure)
    try {
@@ -112,6 +115,8 @@ virtual environment active and the approved route and TLS identity ready.
    `completed_until`. An empty first pass or a changing upstream result set
    leaves the trial inconclusive. Use a window that can complete between PIT
    losses for comparable counts.
+   An exact multiple of the configured page size needs one last empty page
+   to mark the window complete.
 
 5. **Inspect checkpoint & failure recovery:**
    - Re-run `status` to confirm `completed_until` and `last_success_at` advance only when `window_completed` is `true`.
@@ -119,6 +124,12 @@ virtual environment active and the approved route and TLS identity ready.
    - A handled error or interrupt clears the saved lease and tries to delete
      the PIT. The next invocation replays the entire unfinished window if
      the lease was lost. Previously committed findings deduplicate atomically.
+   - For independent post-run inspection, use SQLite in read-only mode against
+     the isolated database. Compare aggregate row and identity counts, verify
+     the completion boundary and cleared local state, and run integrity and
+     foreign-key checks. Avoid `status` for this inspection because it can
+     initialize or migrate its selected store. Keep raw findings and PIT
+     identifiers out of the verification output.
 
 6. **Clear credentials from the shell session when finished:**
    ```powershell

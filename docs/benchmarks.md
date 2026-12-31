@@ -191,3 +191,30 @@ race. Duplicate latency uses 80 requests per size. These are manual-import
 measurements on a later working tree, with scheduling and cache variability.
 They do not isolate the effect of PIT changes or measure Indexer or TLS
 performance. Earlier measurements retain their original sample boundaries.
+
+## December 31, 2026 — Bounded live Wazuh acceptance
+
+Operator-run on `refactor/engineering-quality` at `e5e8857` with Wazuh
+5.0.0 / OpenSearch 3.6.0, eight findings streams, certificate-verified HTTPS
+through an SSH tunnel, and a fresh external SQLite database. The initial live
+connectivity query returned 2,638 findings. The measured case was one
+20-minute historical window with a separate upstream count of 40 findings,
+page size 10, a two-page invocation cap, and a five-minute PIT lease.
+
+| Measure | First pass | Fixed-window replay |
+|---|---:|---:|
+| New rows | 40 | 0 |
+| Duplicates | 0 | 40 |
+| Pages, including the terminal empty page | 5 | 5 |
+| Invocations | 3 | 3 |
+
+Run `python -m app.wazuh poll --config <external-validation-config>` from
+`backend` with the isolated `SENTINEL_DATA_DIR`, then repeat through completion
+for both passes. See the [operator procedure](wazuh-connector.md#operator-controlled-bounded-live-ingestion-procedure)
+for the exact setup and the [acceptance record](wazuh-live-acceptance.md) for
+per-invocation results and the independent SQLite 3.49.1 aggregate checks.
+The first pass matched the separate count (zero difference). Replay added
+zero unintended rows and recognized 40/40 findings as duplicates. This is
+one paired run with no warmups or performance baseline. It measured neither
+latency nor throughput. The private dataset cannot be published, and changes
+in upstream retention or indexing can change a rerun's counts.

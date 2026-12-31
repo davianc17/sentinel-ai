@@ -242,7 +242,7 @@ security analysis or usability.
 - Verify the HTTP workflow, migrations, and frontend checks. Add minimal CI.
 - Keep new AI analysis limited to synthetic data and loopback inference.
 
-### Milestone 3: Read-Only Wazuh Ingestion (Offline Complete, Live Verification Pending)
+### Milestone 3: Read-Only Wazuh Ingestion (Bounded Live Trial Accepted)
 
 - Confirm SIEM-01's installed versions, reachable indexer HTTPS listener,
   certificate trust, approved findings streams, and scoped read permissions
@@ -251,6 +251,9 @@ security analysis or usability.
   bounded pages, replay-safe checkpoints, retry backoff, and source freshness.
 - Validate against mocked responses and sanitized exports. Obtain separate
   approval for live checks. Lab infrastructure remains developer-managed.
+- The December 31 operator trial met the bounded ingestion and replay
+  criteria on Wazuh 5.0.0 / OpenSearch 3.6.0. See the
+  [live acceptance record](docs/wazuh-live-acceptance.md) for verified scope.
 
 ### Milestone 4: SOC Investigation and AI Quality (4B/4C Verified Offline)
 
@@ -424,9 +427,9 @@ new results, corrections, or a revised methodology.
   a fixed snapshot during imports.
 - The local application still lacks authentication and production deployment
   configuration. Semantic AI evaluation with a real local model remains open.
-- The Milestone 3 offline connector is verified with mocks. Continue using
-  manual exports until the SIEM-01 route, TLS identity, findings scope,
-  mappings, and permissions are confirmed. Live checks require separate approval.
+- At this checkpoint, the Milestone 3 connector was verified with mocks.
+  The December 31 entry records the subsequent operator-run live trial.
+  Further live checks require separate approval.
 
 ### December 29, 2026 — API Benchmark and Wazuh Discovery
 
@@ -589,3 +592,20 @@ made during this review.
 - Operator-controlled live validation remains separately approved work.
   Confirm the deployed mappings, scope, and TLS identity first. No live
   indexer calls or existing database writes were performed in this review.
+
+### December 31, 2026 — Bounded live Wazuh acceptance
+
+- At `e5e8857`, the operator confirmed certificate-verified HTTPS through an
+  SSH tunnel, search access to eight findings streams, and PIT creation
+  across eight shards without a failed shard or permission changes.
+- A single 40-finding fixed window completed in three bounded invocations.
+  The replay produced 40 duplicates, zero new inserts, and the same exclusive
+  boundary. The operator checked dashboard filtering, assets, and details.
+  A separate read-only SQLite check confirmed 40 unique operational findings,
+  three assets, checkpoint completion, nanosecond precision, and integrity.
+- Live lease-loss recovery, rollover, late-arrival behavior, sustained load,
+  and the full effective role scope remain open. Operational AI stays disabled.
+  Current acceptance and next steps are recorded in the
+  [acceptance record](docs/wazuh-live-acceptance.md) and [handoff](docs/handoff.md).
+  The next development task is a separately approved deterministic correlation
+  design using stored findings. No correlation code was added in this review.
