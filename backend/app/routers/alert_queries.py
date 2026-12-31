@@ -5,13 +5,14 @@ from sqlalchemy import String, case, cast, distinct, func, or_, select, tuple_
 from sqlalchemy.orm import Session, defer
 
 from app.database import get_db
-from app.models import Alert, Investigation
+from app.models import Alert, Investigation, CorrelationCase, WazuhCheckpoint
 from app.schemas import (
     AlertPage,
     AssetsResponse,
     DashboardSummary,
     InvestigationPage,
     TelemetryOrigin,
+    WazuhSourceStatus,
 )
 
 router = APIRouter(prefix="/api", tags=["Alert queries"])
@@ -85,7 +86,30 @@ def dashboard(db: Session = Depends(get_db)):
             .join(Alert, Alert.id == Investigation.alert_id)
         ),
         "recent_alerts": db.scalars(alert_list_query.order_by(*alert_order).limit(5)).all(),
+        "correlation_cases": db.scalar(select(func.count(CorrelationCase.id))) or 0,
+        "unreviewed_correlation_cases": db.scalar(
+            select(func.count(CorrelationCase.id))
+            .where(CorrelationCase.analyst_disposition == "unreviewed")
+        ) or 0,
     }
+
+
+@router.get("/wazuh-sources", response_model=list[WazuhSourceStatus])
+def wazuh_sources(db: Session = Depends(get_db)):
+    """Read-only view of persisted Wazuh connector checkpoints. Never contacts Wazuh."""
+    rows = db.scalars(
+        select(WazuhCheckpoint).order_by(WazuhCheckpoint.source_key).limit(50)
+    ).all()
+    return [
+        {
+            "source_key": row.source_key,
+            "completed_until": row.completed_until,
+            "last_success_at": row.last_success_at,
+            "newest_finding_at": row.newest_finding_at,
+            "window_in_progress": bool(row.window_end),
+        }
+        for row in rows
+    ]
 
 
 def _classify_platform(has_windows: bool, has_linux: bool) -> str:

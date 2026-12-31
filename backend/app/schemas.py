@@ -58,6 +58,16 @@ class DashboardSummary(BaseModel):
     observed_assets: int
     investigated_alerts: int
     recent_alerts: list[AlertResponse]
+    correlation_cases: int = 0
+    unreviewed_correlation_cases: int = 0
+
+
+class WazuhSourceStatus(BaseModel):
+    source_key: str
+    completed_until: str | None
+    last_success_at: str | None
+    newest_finding_at: str | None
+    window_in_progress: bool
 
 
 class ImportResponse(BaseModel):
@@ -185,6 +195,7 @@ class CorrelationCaseSummary(BaseModel):
     case_key: str
     rule_id: str
     rule_version: str
+    rule_name: str = ""
     origin: TelemetryOrigin
     source_key: str
     destination_host: str
@@ -227,6 +238,7 @@ class CorrelationCaseDetail(CorrelationCaseSummary):
     supporting_alert_ids: list[int]
     supporting_finding_ids: list[str]
     supporting_evidence: list[CorrelationEvidenceItem]
+    companion_evidence: list[CorrelationEvidenceItem] = Field(default_factory=list)
     caveat: str
 
 

@@ -178,6 +178,52 @@ class CorrelationCaseTests(IsolatedDatabase):
                 persist_rule_matches(db, result)
             self.assertEqual(self.client.get("/api/correlation-cases").json()["items"], [])
 
+    def test_detail_exposes_rule_name_and_separate_pam_companions_and_dashboard_stats(self):
+        with Session(self.engine) as db:
+            alerts = seed_ssh_alerts(db)
+            # Add a PAM companion inside bob/alice window.
+            pam_raw = {
+                "@timestamp": "2026-12-31T10:18:00.000000000Z",
+                "host": {"name": "ub-01.example.test"},
+                "source": {"ip": "192.0.2.10"},
+                "user": {"name": "alice"},
+                "process": {"name": "pam_unix", "pid": 100},
+                "event": {
+                    "category": ["authentication"],
+                    "action": "pam_authenticate",
+                    "outcome": "failure",
+                    "start": "2026-12-31T10:02:00.000000100Z",
+                    "original": "pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=192.0.2.10 user=alice",
+                },
+                "wazuh": {
+                    "agent": {"name": "ub-01"},
+                    "integration": {"name": "sshd"},
+                    "rule": {"title": "Synthetic PAM companion"},
+                    "event": {"id": "pam-companion-1"},
+                },
+            }
+            vals = normalize_alert(pam_raw)
+            vals["event_id"] = "finding:pam-1"
+            db.add(Alert(origin="synthetic", source_key="linux-ssh-test", **vals))
+            db.commit()
+
+            result = evaluate_linux_ssh_rules(
+                build_auth_timelines([extract_auth_event(a) for a in alerts]), make_coverage()
+            )
+            persist_rule_matches(db, result)
+
+        dash = self.client.get("/api/dashboard").json()
+        self.assertEqual(dash["correlation_cases"], 2)
+        self.assertEqual(dash["unreviewed_correlation_cases"], 2)
+        self.assertEqual(self.client.get("/api/wazuh-sources").json(), [])
+
+        corr1 = self.client.get("/api/correlation-cases", params={"rule_id": "CORR-001"}).json()["items"][0]
+        self.assertEqual(corr1["rule_name"], "Repeated SSH password failures")
+        detail = self.client.get(f"/api/correlation-cases/{corr1['id']}").json()
+        self.assertEqual(len(detail["companion_evidence"]), 1)
+        self.assertEqual(detail["companion_evidence"][0]["auth_role"], "companion")
+        self.assertTrue(all(ev["auth_role"] == "primary_attempt" for ev in detail["supporting_evidence"]))
+
 
 if __name__ == "__main__":
     unittest.main()

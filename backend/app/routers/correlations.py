@@ -28,6 +28,37 @@ _CAVEAT = (
     "They are not proof of attack, account compromise, or complete endpoint telemetry."
 )
 
+RULE_NAMES = {
+    "CORR-001": "Repeated SSH password failures",
+    "CORR-002": "SSH password failures followed by success",
+}
+
+
+def _serialize_case_summary(case: CorrelationCase) -> dict:
+    return {
+        "id": case.id,
+        "case_key": case.case_key,
+        "rule_id": case.rule_id,
+        "rule_version": case.rule_version,
+        "rule_name": RULE_NAMES.get(case.rule_id, case.rule_id),
+        "origin": case.origin,
+        "source_key": case.source_key,
+        "destination_host": case.destination_host,
+        "source_ip": case.source_ip,
+        "target_account": case.target_account,
+        "occurrence_start": case.occurrence_start,
+        "occurrence_end": case.occurrence_end,
+        "observed_failure_records": case.observed_failure_records,
+        "observed_success_records": case.observed_success_records,
+        "coverage_status": case.coverage_status,
+        "endpoint_telemetry_completeness": case.endpoint_telemetry_completeness,
+        "explanation": case.explanation,
+        "analyst_disposition": case.analyst_disposition,
+        "analyst_notes": case.analyst_notes,
+        "created_at": case.created_at,
+        "updated_at": case.updated_at,
+    }
+
 
 @router.get("", response_model=CorrelationCasePage)
 def list_correlation_cases(
@@ -54,7 +85,7 @@ def list_correlation_cases(
     rows = db.scalars(query.order_by(CorrelationCase.id.desc()).limit(limit + 1)).all()
     page_rows = rows[:limit]
     return {
-        "items": page_rows,
+        "items": [_serialize_case_summary(row) for row in page_rows],
         "next_cursor": page_rows[-1].id if len(rows) > limit else None,
     }
 
@@ -93,30 +124,57 @@ def get_correlation_case(case_id: int, db: Session = Depends(get_db)):
             key=lambda item: (item["event_time_utc_nanos"] or item["normalized_timestamp"], item["alert_id"])
         )
 
+    # Load related PAM companion evidence separately (bounded, same scope).
+    # Never implies one-to-one pairing with primary records.
+    companion_items = []
+    companion_candidates = db.scalars(
+        select(Alert)
+        .options(defer(Alert.raw_document))
+        .where(
+            Alert.origin == case.origin,
+            Alert.source_key == case.source_key,
+            Alert.id.notin_(alert_ids) if alert_ids else True,
+        )
+        .order_by(Alert.id.desc())
+        .limit(200)
+    ).all()
+    for alert in companion_candidates:
+        rec = extract_auth_event(alert)
+        if rec.auth_role != "companion":
+            continue
+        if (
+            rec.destination_host.value != case.destination_host
+            or rec.source_ip.value != case.source_ip
+            or rec.target_account.value != case.target_account
+        ):
+            continue
+        if rec.event_time_utc_nanos and (
+            case.occurrence_start <= rec.event_time_utc_nanos <= case.occurrence_end
+        ):
+            companion_items.append({
+                "alert_id": alert.id,
+                "finding_event_id": alert.event_id,
+                "origin": alert.origin,
+                "source_key": alert.source_key,
+                "title": alert.title,
+                "agent_name": alert.agent_name,
+                "severity": alert.severity,
+                "event_time_utc_nanos": rec.event_time_utc_nanos,
+                "normalized_timestamp": alert.normalized_timestamp,
+                "auth_role": rec.auth_role,
+                "outcome": rec.outcome,
+                "mechanism": rec.mechanism,
+            })
+    companion_items.sort(
+        key=lambda item: (item["event_time_utc_nanos"] or item["normalized_timestamp"], item["alert_id"])
+    )
+
     return {
-        "id": case.id,
-        "case_key": case.case_key,
-        "rule_id": case.rule_id,
-        "rule_version": case.rule_version,
-        "origin": case.origin,
-        "source_key": case.source_key,
-        "destination_host": case.destination_host,
-        "source_ip": case.source_ip,
-        "target_account": case.target_account,
-        "occurrence_start": case.occurrence_start,
-        "occurrence_end": case.occurrence_end,
-        "observed_failure_records": case.observed_failure_records,
-        "observed_success_records": case.observed_success_records,
-        "coverage_status": case.coverage_status,
-        "endpoint_telemetry_completeness": case.endpoint_telemetry_completeness,
-        "explanation": case.explanation,
-        "analyst_disposition": case.analyst_disposition,
-        "analyst_notes": case.analyst_notes,
-        "created_at": case.created_at,
-        "updated_at": case.updated_at,
+        **_serialize_case_summary(case),
         "supporting_alert_ids": list(case.supporting_alert_ids or []),
         "supporting_finding_ids": list(case.supporting_finding_ids or []),
         "supporting_evidence": evidence_items,
+        "companion_evidence": companion_items,
         "caveat": _CAVEAT,
     }
 
@@ -140,4 +198,4 @@ def update_correlation_case_review(
         db.rollback()
         logger.error("Correlation case review storage failure (%s)", type(error).__name__)
         raise HTTPException(status_code=503, detail="Unable to save correlation case review") from None
-    return case
+    return _serialize_case_summary(case)

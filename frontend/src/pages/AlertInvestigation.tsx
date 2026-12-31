@@ -165,10 +165,10 @@ export default function AlertInvestigation() {
     ['Status', alert.status],
     ['Telemetry origin', alert.origin],
     ['Source key', alert.source_key],
-    ['Original timestamp', alert.original_timestamp],
-    ['Normalized timestamp (UTC)', alert.normalized_timestamp],
+    ['Original / event timestamp', alert.original_timestamp],
+    ['Receipt / normalized (UTC)', alert.normalized_timestamp],
     ['Original severity', alert.original_severity],
-    ['Imported', alert.imported_at ? new Date(alert.imported_at).toLocaleString() : 'Unknown'],
+    ['Imported into Sentinel', alert.imported_at ? new Date(alert.imported_at).toLocaleString() : 'Unknown'],
   ]
 
   return (

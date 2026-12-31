@@ -45,6 +45,16 @@ export interface DashboardSummary {
   observed_assets: number
   investigated_alerts: number
   recent_alerts: Alert[]
+  correlation_cases?: number
+  unreviewed_correlation_cases?: number
+}
+
+export interface WazuhSourceStatus {
+  source_key: string
+  completed_until: string | null
+  last_success_at: string | null
+  newest_finding_at: string | null
+  window_in_progress: boolean
 }
 
 export interface LegacyAlertAnalysis {
@@ -162,6 +172,7 @@ export interface CorrelationCaseSummary {
   case_key: string
   rule_id: string
   rule_version: string
+  rule_name?: string
   origin: TelemetryOrigin
   source_key: string
   destination_host: string
@@ -204,5 +215,6 @@ export interface CorrelationCaseDetail extends CorrelationCaseSummary {
   supporting_alert_ids: number[]
   supporting_finding_ids: string[]
   supporting_evidence: CorrelationEvidenceItem[]
+  companion_evidence?: CorrelationEvidenceItem[]
   caveat: string
 }

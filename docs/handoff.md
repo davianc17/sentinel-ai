@@ -1,6 +1,6 @@
 # Sentinel AI coding-agent handoff
 
-**Snapshot:** December 31, 2026 · `refactor/engineering-quality` · Milestones 3–6 complete (commits `2d8120c`, `f058e39`, `f2d252c` + docs closeout; operational rule evaluation disabled).
+**Snapshot:** December 31, 2026 · `refactor/engineering-quality` · Analyst-usability & quality refinements complete over `8732f70` (operational correlation disabled).
 
 Read [AGENTS.md](../AGENTS.md) for canonical instructions, architectural decisions, verified progress, and the roadmap. Use [benchmarks.md](benchmarks.md) for quantitative results and reproduction details, and [developer-guide.md](developer-guide.md) for a student-oriented walkthrough of the live codebase.
 

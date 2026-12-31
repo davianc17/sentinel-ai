@@ -193,12 +193,39 @@ export default function Dashboard() {
               {loading ? '—' : metric.value}
             </div>
 
-            <p className="mt-2 text-xs text-slate-500">
+            <p className="mt-2 text-xs text-slate-400">
               {metric.description}
             </p>
           </div>
         ))}
       </div>
+
+      {summary && (
+        <div className="grid gap-4 md:grid-cols-2">
+          <Link
+            to="/correlations"
+            className="flex items-center justify-between rounded-xl border border-slate-800 bg-[#0d1524] p-5 hover:border-cyan-500/40"
+          >
+            <div>
+              <p className="text-sm text-slate-400">Correlated Cases</p>
+              <p className="mt-2 text-3xl font-bold text-white">{summary.correlation_cases ?? 0}</p>
+              <p className="mt-1 text-xs text-slate-400">Deterministic rule findings (observed patterns)</p>
+            </div>
+            <ArrowUpRight size={18} className="text-cyan-400" />
+          </Link>
+          <Link
+            to="/correlations"
+            className="flex items-center justify-between rounded-xl border border-slate-800 bg-[#0d1524] p-5 hover:border-cyan-500/40"
+          >
+            <div>
+              <p className="text-sm text-slate-400">Unreviewed Correlation Cases</p>
+              <p className="mt-2 text-3xl font-bold text-white">{summary.unreviewed_correlation_cases ?? 0}</p>
+              <p className="mt-1 text-xs text-slate-400">Awaiting analyst disposition</p>
+            </div>
+            <ArrowUpRight size={18} className="text-amber-400" />
+          </Link>
+        </div>
+      )}
 
       <div className="grid gap-5 xl:grid-cols-3">
         <section className="rounded-xl border border-slate-800 bg-[#0d1524] p-6 xl:col-span-2">
@@ -244,6 +271,7 @@ export default function Dashboard() {
                   name="Alerts"
                   radius={[5, 5, 0, 0]}
                   maxBarSize={55}
+                  isAnimationActive={false}
                 >
                   {severityData.map(item => (
                     <Cell

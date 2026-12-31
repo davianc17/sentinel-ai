@@ -4,6 +4,13 @@ import { GitMerge, ShieldAlert, Clock, ArrowUpRight } from 'lucide-react'
 import { api } from '../services/api'
 import type { CorrelationCaseDetail, CorrelationCasePage } from '../types/security'
 import SeverityBadge from '../components/alerts/SeverityBadge'
+import {
+  authRoleLabel,
+  coverageLabel,
+  formatReadableUtc,
+  ruleDisplayName,
+  telemetryCompletenessLabel,
+} from '../utils/labels'
 
 export default function Correlations() {
   const [page, setPage] = useState<CorrelationCasePage | null>(null)
@@ -191,11 +198,14 @@ export default function Correlations() {
                     {item.origin}
                   </span>
                 </div>
-                <p className="mt-2 text-sm font-medium text-slate-200">{item.target_account}</p>
+                <p className="mt-1.5 text-xs font-medium text-slate-300">
+                  {ruleDisplayName(item.rule_id, item.rule_name)}
+                </p>
+                <p className="mt-1 text-sm font-semibold text-white">{item.target_account}</p>
                 <p className="mt-1 text-xs text-slate-400">
                   {item.destination_host} · {item.source_ip}
                 </p>
-                <p className="mt-1 text-xs text-slate-500">
+                <p className="mt-1 text-xs text-slate-400">
                   {item.observed_failure_records} fail · {item.observed_success_records} success · {item.analyst_disposition}
                 </p>
               </button>
@@ -220,37 +230,50 @@ export default function Correlations() {
           {!loadingDetail && detail && (
             <>
               <div className="rounded-xl border border-slate-800 bg-[#0d1524] p-5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-lg font-semibold text-white">
-                    {detail.rule_id} · {detail.target_account}
-                  </h3>
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <p className="font-mono text-xs text-cyan-400">{detail.rule_id} v{detail.rule_version}</p>
+                    <h3 className="mt-1 text-lg font-semibold text-white">
+                      {ruleDisplayName(detail.rule_id, detail.rule_name)} — {detail.target_account}
+                    </h3>
+                  </div>
                   <span className="rounded bg-slate-800 px-2.5 py-1 text-xs text-slate-300">
-                    Coverage: {detail.coverage_status}
+                    {coverageLabel(detail.coverage_status)}
                   </span>
                 </div>
                 <p className="mt-3 text-sm text-slate-300">{detail.explanation}</p>
-                <p className="mt-2 text-xs text-slate-500">
-                  Endpoint telemetry completeness: {detail.endpoint_telemetry_completeness} · Source: {detail.source_key} ({detail.origin})
+                <p className="mt-2 text-xs text-slate-400">
+                  Endpoint telemetry completeness: {telemetryCompletenessLabel(detail.endpoint_telemetry_completeness)} · Source: {detail.source_key} ({detail.origin})
                 </p>
-                <p className="mt-2 flex items-center gap-1.5 text-xs text-slate-400">
-                  <Clock size={14} /> {detail.occurrence_start} → {detail.occurrence_end}
+                <p className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-slate-300">
+                  <Clock size={14} className="shrink-0 text-cyan-400" />
+                  <span title={detail.occurrence_start}>{formatReadableUtc(detail.occurrence_start)}</span>
+                  <span>→</span>
+                  <span title={detail.occurrence_end}>{formatReadableUtc(detail.occurrence_end)}</span>
+                </p>
+                <p className="mt-1 font-mono text-[11px] text-slate-400">
+                  Exact: {detail.occurrence_start} → {detail.occurrence_end}
                 </p>
               </div>
 
               <div className="rounded-xl border border-slate-800 bg-[#0d1524] p-5">
-                <h4 className="mb-4 font-semibold text-white">Supporting Authentication Timeline</h4>
+                <h4 className="mb-1 font-semibold text-white">Primary Threshold-Contributing Records ({detail.supporting_evidence.length})</h4>
+                <p className="mb-4 text-xs text-slate-400">Ordered chronologically by exact occurrence timestamp.</p>
                 <div className="space-y-3">
                   {detail.supporting_evidence.map(ev => (
                     <div key={ev.alert_id} className="rounded-lg border border-slate-800 bg-[#080e19] p-3 text-xs">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="font-mono text-slate-400">{ev.event_time_utc_nanos || ev.normalized_timestamp}</span>
+                        <span className="text-slate-300" title={ev.event_time_utc_nanos || ev.normalized_timestamp}>
+                          {formatReadableUtc(ev.event_time_utc_nanos || ev.normalized_timestamp)}
+                        </span>
                         <div className="flex items-center gap-2">
-                          <span className="rounded bg-slate-800 px-2 py-0.5 text-slate-300">{ev.auth_role}</span>
+                          <span className="rounded bg-cyan-500/15 px-2 py-0.5 text-cyan-300">{authRoleLabel(ev.auth_role)}</span>
                           <SeverityBadge severity={ev.severity} />
                         </div>
                       </div>
+                      <p className="mt-0.5 font-mono text-[11px] text-slate-400">{ev.event_time_utc_nanos || ev.normalized_timestamp}</p>
                       <p className="mt-2 text-sm text-slate-200">{ev.title}</p>
-                      <div className="mt-1 flex items-center justify-between text-slate-500">
+                      <div className="mt-1 flex items-center justify-between text-slate-400">
                         <span>{ev.outcome} · {ev.mechanism || 'unspecified'} · {ev.agent_name}</span>
                         <Link to={`/alerts/${ev.alert_id}`} className="inline-flex items-center gap-1 text-cyan-400 hover:text-cyan-300">
                           Alert #{ev.alert_id} <ArrowUpRight size={13} />
@@ -260,6 +283,33 @@ export default function Correlations() {
                   ))}
                 </div>
               </div>
+
+              {(detail.companion_evidence?.length ?? 0) > 0 && (
+                <details className="rounded-xl border border-slate-800 bg-[#0d1524] p-5">
+                  <summary className="cursor-pointer font-semibold text-white">
+                    Related PAM Companion Evidence ({detail.companion_evidence?.length ?? 0}) — not counted toward thresholds
+                  </summary>
+                  <p className="mt-2 text-xs text-slate-400">
+                    Same source, host, IP, account, and occurrence bounds. Displayed separately to preserve provenance without implying one-to-one pairing with primary records.
+                  </p>
+                  <div className="mt-4 space-y-2">
+                    {(detail.companion_evidence ?? []).map(ev => (
+                      <div key={ev.alert_id} className="rounded-lg border border-slate-800 bg-[#080e19] p-3 text-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-mono text-slate-400">{ev.event_time_utc_nanos || ev.normalized_timestamp}</span>
+                          <span className="rounded bg-slate-800 px-2 py-0.5 text-slate-300">{authRoleLabel(ev.auth_role)}</span>
+                        </div>
+                        <div className="mt-1 flex items-center justify-between text-slate-300">
+                          <span>{ev.title}</span>
+                          <Link to={`/alerts/${ev.alert_id}`} className="inline-flex items-center gap-1 text-cyan-400 hover:text-cyan-300">
+                            Alert #{ev.alert_id} <ArrowUpRight size={13} />
+                          </Link>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </details>
+              )}
 
               <div className="rounded-xl border border-slate-800 bg-[#0d1524] p-5">
                 <h4 className="font-semibold text-white">Analyst Disposition</h4>

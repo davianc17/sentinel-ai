@@ -14,6 +14,7 @@ import type {
   DashboardSummary,
   InvestigationPage,
   TelemetryOrigin,
+  WazuhSourceStatus,
 } from '../types/security'
 
 async function request<T>(
@@ -43,6 +44,8 @@ export const api = {
     request<AIHealthResponse>('/health/ai'),
 
   getDashboard: () => request<DashboardSummary>('/api/dashboard'),
+
+  getWazuhSources: () => request<WazuhSourceStatus[]>('/api/wazuh-sources'),
 
   getAssets: () => request<AssetsResponse>('/api/assets'),
 
