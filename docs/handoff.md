@@ -1,6 +1,6 @@
 # Sentinel AI coding-agent handoff
 
-**Snapshot:** December 31, 2026 · `refactor/engineering-quality` · Sentinel AI v1.0 release acceptance verified including containerized host Ollama connectivity (opt-in `SENTINEL_ALLOW_DOCKER_HOST_OLLAMA=true` pinned strictly to `host.docker.internal:11434` with explicit CIDR DNS-rebinding/SSRF checks; Docker Desktop stack `sentinel-v1-accept` healthy on `127.0.0.1:5173` / `127.0.0.1:8000`; live `qwen3:8b` inference verified end-to-end in `6.624 s` and persisted across container recreation; operational correlation and operational AI remain disabled).
+**Snapshot:** December 31, 2026 · `refactor/engineering-quality` · Targeted independent v1.0 release audit of `e101f52..fe2db76` and its corrective changes. Local single-user deployment only. Operational correlation and AI remain disabled.
 
 Read [AGENTS.md](../AGENTS.md) for canonical instructions, architectural decisions, verified progress, and the roadmap. Use [benchmarks.md](benchmarks.md) for quantitative results and reproduction details, and [developer-guide.md](developer-guide.md) for a student-oriented walkthrough of the live codebase.
 
@@ -11,8 +11,22 @@ Read [AGENTS.md](../AGENTS.md) for canonical instructions, architectural decisio
 | 1. Repository audit | Complete |
 | 2. Reliable manual telemetry ingestion | Implemented and verified locally. Manual Wazuh JSON import validates size and batch limits, preserves evidence and origin, and deduplicates within a source namespace. Alert browsing uses a keyset cursor and the dashboard uses aggregate queries. |
 | 3. Read-only Wazuh ingestion | Bounded live trial accepted on Wazuh 5.0.0 / OpenSearch 3.6.0. An operator imported 40 findings, replayed the same window with 40 duplicates and zero new rows, and checked the dashboard. A read-only SQLite check confirmed operational origin, uniqueness, completed checkpoint, and integrity. See the [acceptance record](wazuh-live-acceptance.md). |
-| 4. SOC investigation and AI quality | Analyst review and Phase 4B/4C are verified offline. The synthetic Linux SSH evaluator, schema v7 case storage, case API, and React UI passed the consolidated audit checks. Operational occurrence coverage and real-model evaluation remain open. See the [foundation review](correlation-foundation.md). |
-| 5. Shared deployment and release | Pending. The repository defines CI jobs for both stacks. Clean installs and shared deployment were outside the local verification run. |
+| 4. SOC investigation and AI quality | Synthetic Linux SSH correlation and schema v8 AI history are verified offline. Two historical synthetic `qwen3:8b` runs are recorded in [benchmarks](benchmarks.md). Operational occurrence coverage remains open. |
+| 5. Shared deployment and release | The release candidate supports local single-user Docker deployments. Shared deployment remains pending authentication, authorization, and evidence access auditing. |
+
+## Final targeted release audit
+
+- Scoped React assessment requests and state to the selected case. Failed assessment history loads leave deterministic detail and analyst review available.
+- Retained terminal primary evidence in capped snapshots, marked omitted records, and enforced the required uncertainty for incomplete evidence. Verified assessment writes and the SQLite v7-to-v8 upgrade roll back on injected failures.
+- Made Docker host Ollama an explicit opt-in. Outbound health and generation requests share bounded response handling and reject redirects. The Docker hostname preflight and subsequent connection resolve independently. This residual risk is accepted only with trusted local Docker DNS, networking, and provider.
+- Reused the prior operator-run host Ollama and backup/restore acceptance. The independent Docker check used a separate project with host inference disabled and a fresh SQLite volume. nginx recovered when the backend received a new container address. No live Wazuh access or real-model rerun was required. See the [deployment guide](deployment.md).
+- Final checks passed: 119 backend tests, four normalization fixtures,
+  dependency consistency, frontend lint, both TypeScript projects, five
+  frontend unit tests, the production build, and the Chromium case-switch
+  regression (`node tests/correlation-assessment.browser.mjs <chromium-executable>`
+  from `frontend` after building). Both Docker images built and ran as
+  non-root with loopback bindings and the configured CPU and memory limits.
+  The existing Starlette test transport and Vite bundle-size warnings remain.
 
 ## Branch history before this checkpoint
 
@@ -152,7 +166,7 @@ digest unchanged. `git diff --check` passed during the documentation review.
 - The default Wazuh AI assistant role's wildcard permissions are broader than
   the scoped read-only PIT permissions needed for this trial. Use a dedicated
   ingest identity and verify its effective assignments before polling.
-- Operational findings remain ineligible for AI inference. Real local-model
+- Operational findings remain ineligible for AI inference. Broader model
   evaluation, live PIT expiry and rollover, effective role boundaries, and
   sustained ingestion performance remain unverified.
 - Live Wazuh access, live tests, infrastructure changes, real-model evaluation, source-code refactors, commit, and push require separate approval.

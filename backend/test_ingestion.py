@@ -531,7 +531,7 @@ class APITests(IsolatedDatabase):
         with patch("app.services.analyzer.OLLAMA_BASE_URL", "https://192.0.2.10"):
             with self.assertRaisesRegex(ValueError, "loopback"):
                 validate_local_ollama_url()
-            with patch("app.main.httpx.Client") as http:
+            with patch("app.main.request_ollama_json") as http:
                 self.assertEqual(self.client.get("/health/ai").json()["status"], "offline")
                 http.assert_not_called()
 
@@ -590,6 +590,9 @@ class APITests(IsolatedDatabase):
             "http://192.168.1.50:11434",
             "http://user@host.docker.internal:11434",
             "http://host.docker.internal:11434?x=1",
+            "http://host.docker.internal:11434?",
+            "http://host.docker.internal:11434#",
+            "http://host.docker.internal :11434",
             "http://host.docker.internal:11434/api",
         )
         for bad_url in rejected_urls:
@@ -598,7 +601,7 @@ class APITests(IsolatedDatabase):
                 patch("app.services.analyzer.OLLAMA_BASE_URL", bad_url),
                 patch("app.services.analyzer.socket.getaddrinfo", return_value=safe_addr),
             ):
-                with self.assertRaisesRegex(ValueError, "loopback"):
+                with self.assertRaises(ValueError):
                     validate_local_ollama_url()
 
 

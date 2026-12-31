@@ -15,7 +15,7 @@ from app.schemas import EvidenceItem, StructuredAlertAnalysis
 from app.services import analyzer
 
 CORRELATION_PROMPT_VERSION = "1"
-CORRELATION_PROJECTION_VERSION = "1"
+CORRELATION_PROJECTION_VERSION = "2"
 MAX_PRIMARY_ITEMS = 8
 MAX_COMPANION_ITEMS = 4
 
@@ -86,24 +86,45 @@ def project_correlation_evidence(
     if companion_truncated:
         _add_item(items, "companion_warning", "companion_scan_truncated", 64)
 
-    for ev in primary_evidence[:MAX_PRIMARY_ITEMS]:
+    primary = primary_evidence
+    if len(primary) > MAX_PRIMARY_ITEMS:
+        primary = primary[:MAX_PRIMARY_ITEMS - 1] + primary[-1:]
+    companion = companion_evidence[:MAX_COMPANION_ITEMS]
+    terminal_index = len(items) + len(primary) - 1
+    for ev in primary:
         summary = (
             f"alert#{ev['alert_id']} {ev.get('event_time_utc_nanos') or ev.get('normalized_timestamp')} "
             f"role={ev['auth_role']} outcome={ev['outcome']} severity={ev['severity']} title={ev['title']}"
         )
         _add_item(items, f"primary_record_{ev['alert_id']}", summary, 320)
 
-    for ev in companion_evidence[:MAX_COMPANION_ITEMS]:
+    for ev in companion:
         summary = (
             f"alert#{ev['alert_id']} {ev.get('event_time_utc_nanos') or ev.get('normalized_timestamp')} "
             f"role=companion outcome={ev['outcome']} title={ev['title']}"
         )
         _add_item(items, f"companion_record_{ev['alert_id']}", summary, 280)
 
-    # Trim trailing companion/primary entries if serialized payload exceeds 8 KiB.
-    while len(json.dumps([i.model_dump() for i in items], ensure_ascii=False).encode("utf-8")) > analyzer.MAX_EVIDENCE_BYTES and len(items) > 12:
-        items.pop()
+    if (
+        len(primary) < len(primary_evidence) or len(companion) < len(companion_evidence)
+        or _snapshot_size(items) > analyzer.MAX_EVIDENCE_BYTES
+    ):
+        _add_item(items, "projection_warning", "Some records were omitted from this snapshot.", 64)
+        # Drop companion context first, then earlier primary records. Retain
+        # the terminal primary, which is the success for a CORR-002 case.
+        for index in reversed(range(terminal_index + 1, len(items) - 1)):
+            if _snapshot_size(items) <= analyzer.MAX_EVIDENCE_BYTES:
+                break
+            items.pop(index)
+        for index in reversed(range(terminal_index - len(primary) + 1, terminal_index)):
+            if _snapshot_size(items) <= analyzer.MAX_EVIDENCE_BYTES:
+                break
+            items.pop(index)
     return items
+
+
+def _snapshot_size(items: list[EvidenceItem]) -> int:
+    return len(json.dumps([item.model_dump() for item in items], ensure_ascii=False).encode("utf-8"))
 
 
 def analyze_correlation_case(
@@ -152,6 +173,13 @@ def analyze_correlation_case(
     started = time.perf_counter()
     serialized = asyncio.run(analyzer._request_assessment(payload, timeout, transport))
     analysis = analyzer.validate_structured_analysis(serialized, snapshot)
+    if (
+        case.endpoint_telemetry_completeness != "guaranteed"
+        or supporting_incomplete
+        or companion_truncated
+        or any(item.truncated or item.field == "projection_warning" for item in snapshot)
+    ) and not analysis.insufficient_evidence:
+        raise ValueError("Incomplete case evidence requires an inconclusive assessment")
     return CorrelationAnalysisResult(
         provider=analyzer.AI_PROVIDER,
         model=model,

@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -12,9 +13,9 @@ from app.routers.correlations import router as correlations_router
 from app.routers.investigations import router as investigations_router
 import httpx
 from app.services.analyzer import (
-    OLLAMA_BASE_URL,
     OLLAMA_MODEL,
     AI_PROVIDER,
+    request_ollama_json,
     validate_local_ollama_url,
 )
 
@@ -79,17 +80,10 @@ def ai_health():
 
     try:
         validate_local_ollama_url()
-        with httpx.Client(
-            timeout=5,
-            trust_env=False,
-            follow_redirects=False,
-        ) as client:
-            response = client.get(
-                f"{OLLAMA_BASE_URL.rstrip('/')}/api/tags"
-            )
-            response.raise_for_status()
-
-        models = response.json().get("models", [])
+        response = asyncio.run(request_ollama_json("GET", "/api/tags", 5))
+        models = response.get("models")
+        if not isinstance(models, list) or any(not isinstance(model, dict) for model in models):
+            return result
 
         result["model_available"] = any(
             model.get("name") == OLLAMA_MODEL
@@ -102,7 +96,7 @@ def ai_health():
             else "model_missing"
         )
 
-    except (httpx.HTTPError, ValueError):
+    except (httpx.HTTPError, TimeoutError, ValueError):
         pass
 
     return result

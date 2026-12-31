@@ -17,9 +17,6 @@
 ### Startup & Shutdown
 
 ```bash
-# Copy environment template (never commit .env)
-cp backend/.env.example backend/.env
-
 # Build and start bound strictly to loopback
 docker compose up --build -d
 
@@ -38,11 +35,12 @@ docker compose down
 
 Sentinel AI preserves **strict literal loopback-only** validation (`127.0.0.1`, `::1`, etc.) on `OLLAMA_BASE_URL` by default (`SENTINEL_ALLOW_DOCKER_HOST_OLLAMA=false`).
 
-For local Docker Desktop deployments, `docker-compose.yml` explicitly opts into `SENTINEL_ALLOW_DOCKER_HOST_OLLAMA=true` with `OLLAMA_BASE_URL=http://host.docker.internal:11434`. This keeps Windows Ollama bound to loopback only—no LAN exposure, no TLS weakening, and no Windows firewall changes.
+To enable host inference on Docker Desktop, set `SENTINEL_ALLOW_DOCKER_HOST_OLLAMA=true` in the shell before starting Compose. For example, use `$env:SENTINEL_ALLOW_DOCKER_HOST_OLLAMA = 'true'` in PowerShell. Compose defaults the endpoint to `http://host.docker.internal:11434`. Keep host Ollama bound to loopback. Compose passes only the named runtime settings and does not import `backend/.env`.
 
 **Security controls & threat assessment:**
-- **Exact host & port pinning:** Only the exact hostname `host.docker.internal` on TCP port `11434` is permitted when opted in. All other hostnames, ports, LAN IPs, userinfo (`@`), query strings, fragments, and non-root paths are rejected.
-- **DNS rebinding / SSRF guard:** Every resolution of `host.docker.internal` is verified against explicit private/loopback networks (`127.0.0.0/8`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `::1/128`, `fc00::/7`). Public IPs, RFC 5737 TEST-NET, link-local/metadata (`169.254.169.254`), and unspecified (`0.0.0.0`) addresses are rejected (explicit CIDR checks avoid Python 3.12's `is_private` quirk that marks TEST-NET as private).
+- The opt-in permits only the hostname `host.docker.internal` on TCP port `11434` in addition to literal loopback URLs. Userinfo, query strings, fragments, and non-root paths are rejected.
+- All addresses returned by the preflight lookup must fall within `127.0.0.0/8`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `::1/128`, or `fc00::/7`. This excludes public, documentation, link-local, and unspecified addresses from the preflight allowlist.
+- HTTPX resolves the hostname again at connection time. The preflight result does not pin the connected address, attest that a private address is the Docker host, or impose a separate DNS deadline. The residual risk is accepted for the local single-user setup with trusted Docker Desktop DNS, host networking, and Ollama. Leave host access disabled if those assumptions do not hold. Loopback port publishing is a network boundary and does not authenticate local clients.
 - **Transport hardening:** Both `/api/generate` and `/api/tags` disable redirects (`follow_redirects=False`) and environment proxies (`trust_env=False`). Synthetic-only inference enforcement is unchanged.
 - **Verified (December 31, 2026):** Containerized `GET /health/ai` reports `{"provider":"ollama","model":"qwen3:8b","status":"ready","model_available":true}`. End-to-end `POST /api/correlation-cases/3/analyze` through the frontend nginx proxy completed in `6.624 s` with 22 valid snapshot references, and `GET /api/correlation-cases/3/assessments` returned the persisted assessment (`id=1`) after `docker compose --force-recreate backend`.
 
@@ -57,10 +55,10 @@ docker run --rm -v sentinel-ai_sentinel_data:/data -v "$PWD":/backup alpine \
 docker compose start backend
 ```
 
-To restore, stop the backend, copy the verified backup back to `/data/sentinel.db`, check permissions (`uid 10001`), and restart.
+Before upgrading an existing installation, stop the backend and back up its database. For native installations, back up `backend/data`. To restore Docker data, stop the backend, copy the verified backup back to `/data/sentinel.db`, check permissions (`uid 10001`), and restart.
 
 ### Troubleshooting
 
-- **`/health/ai` shows `offline` in Docker:** Expected unless a loopback forwarder reaches host Ollama. All non-AI features (ingestion, alerts, correlations, analyst review, reports) continue working normally.
+- **`/health/ai` shows `offline` in Docker:** Expected with host access disabled. If enabled, verify the Docker Desktop hostname resolves within the documented CIDRs and Ollama is listening on port `11434`. Non-AI workflows remain available.
 - **Database schema upgrade fails on startup:** Stop the container, restore the pre-upgrade backup, and inspect `docker compose logs backend` for the sanitized error line.
 - **Wazuh connector inside containers:** Keep credentials in runtime environment variables only, mount the lab CA PEM read-only, and keep TLS verification enabled.

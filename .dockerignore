@@ -7,6 +7,13 @@ __pycache__
 *.pyc
 *.pyo
 .env
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+**/*.db
+**/*.sqlite
+**/*.sqlite3
 backend/.env
 backend/data/
 *.db

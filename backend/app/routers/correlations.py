@@ -318,10 +318,11 @@ def run_correlation_analysis(
     )
     try:
         db.add(record)
+        db.flush()
+        response = CorrelationAssessmentResponse.model_validate(record)
         db.commit()
-        db.refresh(record)
     except SQLAlchemyError as error:
         db.rollback()
         logger.error("Correlation assessment storage failure (%s)", type(error).__name__)
         raise HTTPException(status_code=500, detail="Failed to save correlation assessment") from None
-    return record
+    return response

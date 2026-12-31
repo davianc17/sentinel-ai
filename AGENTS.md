@@ -620,3 +620,15 @@ made during this review.
   source authorization, and a controlled activation procedure remain open.
   Separately approved AI work remains synthetic-only. Use the
   [handoff](docs/handoff.md) for verification results and remaining gates.
+
+### December 31, 2026 — Targeted v1.0 release audit
+
+- Audited `e101f52..fe2db76` and fixed case assessment isolation, bounded
+  projection and health responses, assessment write ordering, and Docker
+  opt-in defaults. The v7-to-v8 migration and assessment writes have
+  offline rollback coverage.
+- Accepted the separate DNS preflight and connection lookup only for the
+  documented local single-user trust model. Keep host Ollama disabled by
+  default. See [deployment](docs/deployment.md) and [handoff](docs/handoff.md)
+  for verification and residual limits. Shared deployment and operational
+  correlation and AI remain outside the release scope.

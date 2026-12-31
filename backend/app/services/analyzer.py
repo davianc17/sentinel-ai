@@ -79,6 +79,8 @@ def _is_safe_docker_host_resolution(hostname: str, port: int) -> bool:
 
 
 def validate_local_ollama_url() -> None:
+    if any(char.isspace() or ord(char) < 32 for char in OLLAMA_BASE_URL):
+        raise ValueError("Invalid Ollama URL")
     url = urlsplit(OLLAMA_BASE_URL)
     try:
         port = url.port
@@ -88,13 +90,13 @@ def validate_local_ollama_url() -> None:
         url.scheme not in {"http", "https"}
         or port == 0
         or "@" in url.netloc
-        or url.query
-        or url.fragment
+        or "?" in OLLAMA_BASE_URL
+        or "#" in OLLAMA_BASE_URL
         or url.path not in {"", "/"}
     ):
         raise ValueError("Ollama URL must use a loopback IP address")
 
-    hostname = (url.hostname or "").strip().lower()
+    hostname = url.hostname or ""
     try:
         is_loopback = ip_address(hostname).is_loopback
     except ValueError:
@@ -144,13 +146,20 @@ def validate_structured_analysis(serialized: str, snapshot: list[EvidenceItem]) 
     return analysis
 
 
-async def _request_assessment(payload: dict, timeout: float, transport: httpx.AsyncBaseTransport | None) -> str:
+async def request_ollama_json(
+    method: str,
+    path: str,
+    timeout: float,
+    *,
+    payload: dict | None = None,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> dict:
     body = bytearray()
     async with asyncio.timeout(timeout), httpx.AsyncClient(
         timeout=timeout, trust_env=False, follow_redirects=False, transport=transport,
         headers={"Accept-Encoding": "identity"},
     ) as client:
-        async with client.stream("POST", f"{OLLAMA_BASE_URL.rstrip('/')}/api/generate", json=payload) as response:
+        async with client.stream(method, f"{OLLAMA_BASE_URL.rstrip('/')}{path}", json=payload) as response:
             response.raise_for_status()
             if response.headers.get("Content-Encoding", "identity").lower() != "identity":
                 raise ValueError("Unsupported model response encoding")
@@ -162,7 +171,14 @@ async def _request_assessment(payload: dict, timeout: float, transport: httpx.As
         result = json.loads(body)
     except RecursionError:
         raise ValueError("Malformed model response") from None
-    if not isinstance(result, dict) or result.get("done") is not True or result.get("done_reason") == "length":
+    if not isinstance(result, dict):
+        raise ValueError("Invalid model response")
+    return result
+
+
+async def _request_assessment(payload: dict, timeout: float, transport: httpx.AsyncBaseTransport | None) -> str:
+    result = await request_ollama_json("POST", "/api/generate", timeout, payload=payload, transport=transport)
+    if result.get("done") is not True or result.get("done_reason") == "length":
         raise ValueError("Incomplete model response")
     assessment = result.get("response")
     if not isinstance(assessment, str):

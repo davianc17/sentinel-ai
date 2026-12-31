@@ -21,9 +21,9 @@ Portfolio release candidate built on `refactor/engineering-quality` (untagged, l
 - Added subdirectory `backend/.dockerignore` and `frontend/.dockerignore` so Docker build contexts exclude local databases, secrets, caches, and node_modules (`2.97 kB` backend, `1.52 kB` frontend; zero `.db`/`.env*`/`.pem`/`.key` in images).
 - Completed containerized browser acceptance across `/`, `/correlations`, `/alerts`, `/alerts/abc`, `/assets`, `/investigations`, and `/settings` with zero console errors and graceful `503` handling when Ollama is unreachable from container loopback.
 - Completed semantic inspection of full raw `qwen3:8b` 12-scenario synthetic outputs: strict substring flags (`09`, `10`) are token-echo quoting rather than instruction compliance; all 12 outputs conservatively returned `inconclusive`/`low` due to `unknown_not_guaranteed` telemetry completeness and `synthetic` origin.
-- `npm audit --omit=dev` reports **0 production vulnerabilities** (2 moderate advisories are dev-only transitive dependencies).
+- The recorded `npm audit --omit=dev` found no production advisories at the time of the acceptance run.
 
 ### Security & Boundaries
-- AI inference restricted to `origin="synthetic"` and literal loopback `OLLAMA_BASE_URL` (no cloud model tags, no redirects, no environment proxies, no tool calls).
+- AI inference is restricted to `origin="synthetic"`. Literal loopback Ollama is supported by default. Docker Desktop host access requires explicit opt-in and a private-address DNS preflight. The connection resolves the hostname again. See the [deployment guide](docs/deployment.md#host-ollama-connectivity-opt-in-docker-host-gateway).
 - Operational correlation evaluation disabled pending independent live acceptance and a validated production lateness horizon.
 - Single-user loopback deployment only; shared/remote deployment requires authentication, authorization, and evidence access auditing.

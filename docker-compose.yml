@@ -3,16 +3,13 @@ services:
     build:
       context: ./backend
     restart: unless-stopped
-    env_file:
-      - path: ./backend/.env
-        required: false
     environment:
       SENTINEL_DATA_DIR: /data
       AI_PROVIDER: ${AI_PROVIDER:-ollama}
       # Explicit opt-in allows only host.docker.internal:11434 when resolved
       # strictly to a private/loopback address (Docker Desktop host gateway).
       # Native host execution remains literal loopback-only by default.
-      SENTINEL_ALLOW_DOCKER_HOST_OLLAMA: ${SENTINEL_ALLOW_DOCKER_HOST_OLLAMA:-true}
+      SENTINEL_ALLOW_DOCKER_HOST_OLLAMA: ${SENTINEL_ALLOW_DOCKER_HOST_OLLAMA:-false}
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:8b}
       OLLAMA_TIMEOUT: ${OLLAMA_TIMEOUT:-180}

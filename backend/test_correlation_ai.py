@@ -7,6 +7,8 @@ from unittest.mock import patch
 
 import httpx
 from fastapi.testclient import TestClient
+from sqlalchemy import inspect
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -16,7 +18,8 @@ from app.models import Alert, CorrelationAssessment, CorrelationCase
 from app.services.auth_events import extract_auth_event
 from app.services.auth_rules import evaluate_linux_ssh_rules
 from app.services.auth_timeline import build_auth_timelines
-from app.services.correlation_analyzer import analyze_correlation_case
+from app.services.analyzer import MAX_EVIDENCE_BYTES, MAX_RESPONSE_BYTES, request_ollama_json
+from app.services.correlation_analyzer import analyze_correlation_case, project_correlation_evidence
 from app.services.correlation_cases import persist_rule_matches
 from test_auth_rules import make_coverage
 from test_correlation_cases import seed_ssh_alerts
@@ -81,6 +84,27 @@ class CorrelationAITests(IsolatedDatabase):
             self.assertEqual(SCHEMA_VERSION, 8)
             self.assertEqual(db.exec_driver_sql("SELECT count(*) FROM correlation_cases").scalar_one(), 2)
 
+    def test_schema_v8_ddl_is_rolled_back_on_failure(self):
+        table = CorrelationAssessment.__table__
+        with self.engine.begin() as db:
+            table.drop(db)
+            db.exec_driver_sql("PRAGMA user_version = 7")
+        create = table.create
+
+        def fail_after_create(connection, **kwargs):
+            create(connection, **kwargs)
+            raise RuntimeError("simulated migration failure")
+
+        with patch.object(table, "create", side_effect=fail_after_create):
+            with self.assertRaisesRegex(RuntimeError, "simulated migration failure"):
+                migrate(self.engine)
+
+        with self.engine.connect() as db:
+            self.assertFalse(inspect(db).has_table(table.name))
+            self.assertEqual(db.exec_driver_sql("PRAGMA user_version").scalar_one(), 7)
+            self.assertEqual(db.exec_driver_sql("SELECT count(*) FROM correlation_cases").scalar_one(), 2)
+        migrate(self.engine)
+
     def test_operational_case_is_blocked_before_reaching_analyzer(self):
         with Session(self.engine) as db:
             case = db.get(CorrelationCase, self.case_id)
@@ -117,6 +141,11 @@ class CorrelationAITests(IsolatedDatabase):
         self.assertEqual(len(history), 2)
         self.assertEqual(history[0]["prompt_version"], "1")
         self.assertEqual(history[0]["assessment_schema_version"], "2")
+        self.assertEqual(history, [r2.json(), r1.json()])
+        self.assertEqual(json.loads(captured["prompt"]), history[0]["evidence_snapshot"])
+        path = f"/api/correlation-cases/{self.case_id}/assessments"
+        self.assertEqual(self.client.get(path, params={"limit": 1}).json(), history[:1])
+        self.assertEqual(self.client.get(path, params={"limit": 51}).status_code, 422)
         # Analyst review remains completely separate and untouched.
         case = self.client.get(f"/api/correlation-cases/{self.case_id}").json()
         self.assertEqual(case["analyst_disposition"], "benign")
@@ -128,6 +157,12 @@ class CorrelationAITests(IsolatedDatabase):
 
         cases = (
             (lambda _: ollama_ok(canned_assessment(observed_facts=["e99"])), 502),
+            (lambda _: ollama_ok(canned_assessment(
+                assessment="likely_malicious",
+                insufficient_evidence=False,
+                uncertainties=[],
+                inferred_conclusions=[{"text": "Definite compromise.", "evidence_ids": ["e09"]}],
+            )), 502),
             (lambda _: httpx.Response(503, text="secret-upstream-error"), 503),
             (timeout, 504),
         )
@@ -142,6 +177,57 @@ class CorrelationAITests(IsolatedDatabase):
                     self.client.get(f"/api/correlation-cases/{self.case_id}/assessments").json(),
                     [],
                 )
+
+    def test_multibyte_snapshot_retains_terminal_success_and_marks_omissions(self):
+        evidence = [{
+            "alert_id": index,
+            "normalized_timestamp": "2026-01-01T00:00:00Z",
+            "auth_role": "primary",
+            "outcome": "success" if index == 12 else "failure",
+            "severity": "low",
+            "title": "🧪" * 500,
+        } for index in range(1, 13)]
+        with Session(self.engine) as db:
+            case = db.get(CorrelationCase, self.case_id)
+            snapshot = project_correlation_evidence(
+                case, evidence, evidence[:5], supporting_incomplete=True, companion_truncated=True,
+            )
+        serialized = json.dumps([item.model_dump() for item in snapshot], ensure_ascii=False)
+        fields = {item.field: item for item in snapshot}
+        self.assertLessEqual(len(serialized.encode("utf-8")), MAX_EVIDENCE_BYTES)
+        self.assertIn("outcome=success", fields["primary_record_12"].value)
+        self.assertTrue(fields["primary_record_12"].truncated)
+        self.assertIn("projection_warning", fields)
+        self.assertIn("evidence_warning", fields)
+        self.assertIn("companion_warning", fields)
+        self.assertEqual(len({item.evidence_id for item in snapshot}), len(snapshot))
+
+    def test_assessment_write_failure_leaves_no_history(self):
+        handler = lambda _: ollama_ok(canned_assessment())
+        analyze = partial(analyze_correlation_case, transport=httpx.MockTransport(handler))
+        with (
+            patch("app.routers.correlations.analyze_correlation_case", analyze),
+            patch.object(Session, "commit", side_effect=OperationalError(None, None, Exception())),
+        ):
+            path = f"/api/correlation-cases/{self.case_id}"
+            self.assertEqual(self.client.post(f"{path}/analyze").status_code, 500)
+        self.assertEqual(self.client.get(f"{path}/assessments").json(), [])
+
+    def test_health_checks_bound_invalid_responses_and_never_follow_redirects(self):
+        for response, status in (
+            (httpx.Response(200, json={"models": [{"name": "qwen3:8b"}]}), "ready"),
+            (httpx.Response(200, json={"models": [None]}), "offline"),
+            (httpx.Response(200, content=b"x" * (MAX_RESPONSE_BYTES + 1)), "offline"),
+            (httpx.Response(302, headers={"Location": "http://example.test/"}), "offline"),
+        ):
+            def handler(request):
+                self.assertEqual(request.url.path, "/api/tags")
+                self.assertEqual(request.url.host, "127.0.0.1")
+                return response
+
+            fetch = partial(request_ollama_json, transport=httpx.MockTransport(handler))
+            with patch("app.main.request_ollama_json", fetch), patch("app.main.OLLAMA_MODEL", "qwen3:8b"):
+                self.assertEqual(self.client.get("/health/ai").json()["status"], status)
 
 
 if __name__ == "__main__":

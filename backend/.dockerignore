@@ -1,4 +1,11 @@
 .env
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+**/*.db
+**/*.sqlite
+**/*.sqlite3
 data/
 .venv/
 __pycache__/

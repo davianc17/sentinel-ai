@@ -157,11 +157,12 @@ export const api = {
       body: JSON.stringify(review),
     }),
 
-  getCorrelationAssessments: (id: number) =>
-    request<CorrelationAssessment[]>(`/api/correlation-cases/${id}/assessments`),
+  getCorrelationAssessments: (id: number, signal: AbortSignal) =>
+    request<CorrelationAssessment[]>(`/api/correlation-cases/${id}/assessments`, { signal }),
 
-  analyzeCorrelationCase: (id: number) =>
+  analyzeCorrelationCase: (id: number, signal: AbortSignal) =>
     request<CorrelationAssessment>(`/api/correlation-cases/${id}/analyze`, {
       method: 'POST',
+      signal,
     }),
 }
