@@ -19,6 +19,7 @@ class Settings:
     ollama_model: str
     ollama_timeout: str
     log_level: str
+    allow_docker_host_ollama: bool = False
 
 
 def load_settings(*, env_file: Path | None = ENV_FILE) -> Settings:
@@ -33,6 +34,9 @@ def load_settings(*, env_file: Path | None = ENV_FILE) -> Settings:
         ollama_model=os.getenv("OLLAMA_MODEL", "qwen3:8b"),
         ollama_timeout=os.getenv("OLLAMA_TIMEOUT", "180"),
         log_level=level,
+        allow_docker_host_ollama=(
+            os.getenv("SENTINEL_ALLOW_DOCKER_HOST_OLLAMA", "").strip().lower() == "true"
+        ),
     )
 
 

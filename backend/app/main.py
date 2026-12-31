@@ -81,10 +81,11 @@ def ai_health():
         validate_local_ollama_url()
         with httpx.Client(
             timeout=5,
-            trust_env=False
+            trust_env=False,
+            follow_redirects=False,
         ) as client:
             response = client.get(
-                f"{OLLAMA_BASE_URL}/api/tags"
+                f"{OLLAMA_BASE_URL.rstrip('/')}/api/tags"
             )
             response.raise_for_status()
 

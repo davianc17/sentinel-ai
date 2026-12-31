@@ -1,8 +1,9 @@
 import asyncio
 import json
+import socket
 import time
 from datetime import datetime, timezone
-from ipaddress import ip_address
+from ipaddress import ip_address, ip_network
 from urllib.parse import urlsplit
 
 import httpx
@@ -18,6 +19,9 @@ AI_PROVIDER = _settings.ai_provider
 OLLAMA_BASE_URL = _settings.ollama_base_url
 OLLAMA_MODEL = _settings.ollama_model
 OLLAMA_TIMEOUT = _settings.ollama_timeout
+ALLOW_DOCKER_HOST_OLLAMA = _settings.allow_docker_host_ollama
+DOCKER_HOST_OLLAMA_HOSTNAME = "host.docker.internal"
+DOCKER_HOST_OLLAMA_PORT = 11434
 PROMPT_VERSION = "2"
 EVIDENCE_PROJECTION_VERSION = "1"
 MAX_EVIDENCE_BYTES = 8 * 1024
@@ -46,16 +50,68 @@ Keep investigation steps and recommended actions advisory. Return schema version
 """.strip()
 
 
+DOCKER_HOST_ALLOWED_NETWORKS = (
+    ip_network("127.0.0.0/8"),
+    ip_network("10.0.0.0/8"),
+    ip_network("172.16.0.0/12"),
+    ip_network("192.168.0.0/16"),
+    ip_network("::1/128"),
+    ip_network("fc00::/7"),
+)
+
+
+def _is_safe_docker_host_resolution(hostname: str, port: int) -> bool:
+    try:
+        infos = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
+    except OSError:
+        return False
+    if not infos:
+        return False
+    for info in infos:
+        raw_ip = info[4][0]
+        try:
+            addr = ip_address(raw_ip)
+        except ValueError:
+            return False
+        if not any(addr in net for net in DOCKER_HOST_ALLOWED_NETWORKS):
+            return False
+    return True
+
+
 def validate_local_ollama_url() -> None:
     url = urlsplit(OLLAMA_BASE_URL)
     try:
-        is_loopback = ip_address(url.hostname or "").is_loopback
-        valid_port = url.port != 0
+        port = url.port
     except ValueError:
-        is_loopback = valid_port = False
-    if (url.scheme not in {"http", "https"} or not is_loopback or not valid_port
-            or "@" in url.netloc or url.query or url.fragment or url.path not in {"", "/"}):
+        raise ValueError("Ollama URL must use a loopback IP address") from None
+    if (
+        url.scheme not in {"http", "https"}
+        or port == 0
+        or "@" in url.netloc
+        or url.query
+        or url.fragment
+        or url.path not in {"", "/"}
+    ):
         raise ValueError("Ollama URL must use a loopback IP address")
+
+    hostname = (url.hostname or "").strip().lower()
+    try:
+        is_loopback = ip_address(hostname).is_loopback
+    except ValueError:
+        is_loopback = False
+
+    if is_loopback:
+        return
+
+    if (
+        ALLOW_DOCKER_HOST_OLLAMA
+        and hostname == DOCKER_HOST_OLLAMA_HOSTNAME
+        and port == DOCKER_HOST_OLLAMA_PORT
+        and _is_safe_docker_host_resolution(hostname, port)
+    ):
+        return
+
+    raise ValueError("Ollama URL must use a loopback IP address")
 
 
 def project_evidence(alert: Alert) -> list[EvidenceItem]:

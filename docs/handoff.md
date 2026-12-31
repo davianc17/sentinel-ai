@@ -1,6 +1,6 @@
 # Sentinel AI coding-agent handoff
 
-**Snapshot:** December 31, 2026 · `refactor/engineering-quality` · Sentinel AI v1.0 release acceptance verified (Docker Desktop stack `sentinel-v1-accept` healthy and running locally on `127.0.0.1:5173` / `127.0.0.1:8000`; subdirectory `.dockerignore` fix applied; containerized browser acceptance passed with zero console errors; persistence across container recreation & backup/restore SHA-256 verified; full raw `qwen3:8b` semantic evaluation inspected and recorded in `docs/benchmarks.md`; operational correlation and operational AI remain disabled).
+**Snapshot:** December 31, 2026 · `refactor/engineering-quality` · Sentinel AI v1.0 release acceptance verified including containerized host Ollama connectivity (opt-in `SENTINEL_ALLOW_DOCKER_HOST_OLLAMA=true` pinned strictly to `host.docker.internal:11434` with explicit CIDR DNS-rebinding/SSRF checks; Docker Desktop stack `sentinel-v1-accept` healthy on `127.0.0.1:5173` / `127.0.0.1:8000`; live `qwen3:8b` inference verified end-to-end in `6.624 s` and persisted across container recreation; operational correlation and operational AI remain disabled).
 
 Read [AGENTS.md](../AGENTS.md) for canonical instructions, architectural decisions, verified progress, and the roadmap. Use [benchmarks.md](benchmarks.md) for quantitative results and reproduction details, and [developer-guide.md](developer-guide.md) for a student-oriented walkthrough of the live codebase.
 

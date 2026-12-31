@@ -9,9 +9,11 @@ services:
     environment:
       SENTINEL_DATA_DIR: /data
       AI_PROVIDER: ${AI_PROVIDER:-ollama}
-      # Loopback-only guard in analyzer.py rejects hostnames; use local host-mode
-      # backend or an approved loopback proxy if connecting to host Ollama.
-      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://127.0.0.1:11434}
+      # Explicit opt-in allows only host.docker.internal:11434 when resolved
+      # strictly to a private/loopback address (Docker Desktop host gateway).
+      # Native host execution remains literal loopback-only by default.
+      SENTINEL_ALLOW_DOCKER_HOST_OLLAMA: ${SENTINEL_ALLOW_DOCKER_HOST_OLLAMA:-true}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:8b}
       OLLAMA_TIMEOUT: ${OLLAMA_TIMEOUT:-180}
     ports:

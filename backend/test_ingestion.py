@@ -535,6 +535,72 @@ class APITests(IsolatedDatabase):
                 self.assertEqual(self.client.get("/health/ai").json()["status"], "offline")
                 http.assert_not_called()
 
+    def test_docker_host_ollama_opt_in_and_ssrf_guards(self):
+        from app.config import load_settings
+        import socket
+
+        with patch.dict("os.environ", {}, clear=False):
+            self.assertFalse(load_settings(env_file=None).allow_docker_host_ollama)
+        with patch.dict("os.environ", {"SENTINEL_ALLOW_DOCKER_HOST_OLLAMA": "yes"}, clear=False):
+            self.assertFalse(load_settings(env_file=None).allow_docker_host_ollama)
+        with patch.dict("os.environ", {"SENTINEL_ALLOW_DOCKER_HOST_OLLAMA": "true"}, clear=False):
+            self.assertTrue(load_settings(env_file=None).allow_docker_host_ollama)
+
+        # Rejected by default even for host.docker.internal:11434.
+        with (
+            patch("app.services.analyzer.ALLOW_DOCKER_HOST_OLLAMA", False),
+            patch("app.services.analyzer.OLLAMA_BASE_URL", "http://host.docker.internal:11434"),
+        ):
+            with self.assertRaisesRegex(ValueError, "loopback"):
+                validate_local_ollama_url()
+
+        # Permitted only when opted in and resolving strictly to a private/loopback IP.
+        safe_addr = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.168.65.254", 11434))]
+        with (
+            patch("app.services.analyzer.ALLOW_DOCKER_HOST_OLLAMA", True),
+            patch("app.services.analyzer.OLLAMA_BASE_URL", "http://host.docker.internal:11434"),
+            patch("app.services.analyzer.socket.getaddrinfo", return_value=safe_addr),
+        ):
+            validate_local_ollama_url()
+
+        # Rejected if DNS rebinds to public, TEST-NET, link-local/metadata, unspecified, or fails.
+        for bad_ip in ("8.8.8.8", "198.51.100.10", "169.254.169.254", "0.0.0.0"):
+            bad_addr = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (bad_ip, 11434))]
+            with (
+                patch("app.services.analyzer.ALLOW_DOCKER_HOST_OLLAMA", True),
+                patch("app.services.analyzer.OLLAMA_BASE_URL", "http://host.docker.internal:11434"),
+                patch("app.services.analyzer.socket.getaddrinfo", return_value=bad_addr),
+            ):
+                with self.assertRaisesRegex(ValueError, "loopback"):
+                    validate_local_ollama_url()
+
+        with (
+            patch("app.services.analyzer.ALLOW_DOCKER_HOST_OLLAMA", True),
+            patch("app.services.analyzer.OLLAMA_BASE_URL", "http://host.docker.internal:11434"),
+            patch("app.services.analyzer.socket.getaddrinfo", side_effect=OSError("dns failed")),
+        ):
+            with self.assertRaisesRegex(ValueError, "loopback"):
+                validate_local_ollama_url()
+
+        # Rejected URLs even when opt-in is enabled.
+        rejected_urls = (
+            "http://host.docker.internal:8080",
+            "http://host.docker.internal",
+            "http://evil.example.com:11434",
+            "http://192.168.1.50:11434",
+            "http://user@host.docker.internal:11434",
+            "http://host.docker.internal:11434?x=1",
+            "http://host.docker.internal:11434/api",
+        )
+        for bad_url in rejected_urls:
+            with (
+                patch("app.services.analyzer.ALLOW_DOCKER_HOST_OLLAMA", True),
+                patch("app.services.analyzer.OLLAMA_BASE_URL", bad_url),
+                patch("app.services.analyzer.socket.getaddrinfo", return_value=safe_addr),
+            ):
+                with self.assertRaisesRegex(ValueError, "loopback"):
+                    validate_local_ollama_url()
+
 
 if __name__ == "__main__":
     unittest.main()
