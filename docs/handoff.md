@@ -1,6 +1,6 @@
 # Sentinel AI coding-agent handoff
 
-**Snapshot:** December 31, 2026 · `refactor/engineering-quality` · Consolidated audit over `7d23154` complete. Operational evaluation and new operational case persistence are disabled.
+**Snapshot:** December 31, 2026 · `refactor/engineering-quality` · Sentinel AI v1.0 release candidate complete (Milestones 7–11 committed locally; real `qwen3:8b` 12-scenario synthetic evaluation recorded in `docs/benchmarks.md`; operational correlation and operational AI remain disabled; Docker host build blocked because Docker is not installed).
 
 Read [AGENTS.md](../AGENTS.md) for canonical instructions, architectural decisions, verified progress, and the roadmap. Use [benchmarks.md](benchmarks.md) for quantitative results and reproduction details, and [developer-guide.md](developer-guide.md) for a student-oriented walkthrough of the live codebase.
 

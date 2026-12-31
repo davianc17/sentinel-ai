@@ -22,7 +22,11 @@ The video and screenshots show an earlier version of the interface.
 - Bounded manual Wazuh JSON import with normalized timestamps and severity, source-scoped deduplication, and retained raw evidence.
 - Read-only Wazuh ingestion with resumable PIT pagination and replay-safe checkpoints.
 - Searchable, paginated alerts with severity, asset, and origin filters.
-- Analyst dispositions and investigation notes saved per alert.
+- Analyst dispositions and investigation notes saved per alert and per correlation case.
+- Deterministic Linux SSH correlation (`CORR-001` / `CORR-002`) with persistent cases (schema v8), separate PAM companion evidence, chronological evidence timelines, and evidence-grounded AI assessments for **synthetic** cases (operational correlation and AI remain disabled pending live acceptance).
+- Read-only Wazuh connector status panel (`Settings`) showing persisted checkpoint state without exposing credentials or initiating live requests.
+- Reproducible multi-stage Dockerfiles, loopback-only `docker-compose.yml`, and [deployment guide](docs/deployment.md).
+- Real local `qwen3:8b` synthetic evaluation ([12 scenarios](docs/benchmarks.md#december-31-2026--real-local-qwen38b-correlation-evaluation-synthetic)): 12/12 schema valid, 12/12 valid evidence references, 12/12 uncertainty handling, 10/12 strict substring injection check, 6.851 s median latency.
 - Evidence-linked AI assessments with versioned snapshots, persistent investigation history, and Markdown report export.
 - Observed asset inventory, MITRE metadata from imported findings, and backend and inference health monitoring.
 
