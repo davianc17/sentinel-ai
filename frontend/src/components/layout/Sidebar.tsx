@@ -4,6 +4,7 @@ import {
   LayoutDashboard,
   ShieldAlert,
   Search,
+  GitMerge,
   Server,
   Settings,
   Cpu,
@@ -17,6 +18,7 @@ const navigation = [
   { name: 'Overview', path: '/', icon: LayoutDashboard },
   { name: 'Alerts', path: '/alerts', icon: ShieldAlert },
   { name: 'Investigations', path: '/investigations', icon: Search },
+  { name: 'Correlations', path: '/correlations', icon: GitMerge },
   { name: 'Assets', path: '/assets', icon: Server },
   { name: 'Settings', path: '/settings', icon: Settings },
 ]

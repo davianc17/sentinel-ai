@@ -156,3 +156,53 @@ export interface InvestigationPage {
   unique_alerts: number
   average_duration_seconds: number
 }
+
+export interface CorrelationCaseSummary {
+  id: number
+  case_key: string
+  rule_id: string
+  rule_version: string
+  origin: TelemetryOrigin
+  source_key: string
+  destination_host: string
+  source_ip: string
+  target_account: string
+  occurrence_start: string
+  occurrence_end: string
+  observed_failure_records: number
+  observed_success_records: number
+  coverage_status: string
+  endpoint_telemetry_completeness: string
+  explanation: string
+  analyst_disposition: string
+  analyst_notes: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface CorrelationCasePage {
+  items: CorrelationCaseSummary[]
+  next_cursor: number | null
+}
+
+export interface CorrelationEvidenceItem {
+  alert_id: number
+  finding_event_id: string
+  origin: TelemetryOrigin
+  source_key: string
+  title: string
+  agent_name: string
+  severity: string
+  event_time_utc_nanos: string | null
+  normalized_timestamp: string
+  auth_role: string
+  outcome: string
+  mechanism: string | null
+}
+
+export interface CorrelationCaseDetail extends CorrelationCaseSummary {
+  supporting_alert_ids: number[]
+  supporting_finding_ids: string[]
+  supporting_evidence: CorrelationEvidenceItem[]
+  caveat: string
+}

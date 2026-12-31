@@ -8,6 +8,9 @@ import type {
   ImportResponse,
   AlertPage,
   AssetsResponse,
+  CorrelationCaseDetail,
+  CorrelationCasePage,
+  CorrelationCaseSummary,
   DashboardSummary,
   InvestigationPage,
   TelemetryOrigin,
@@ -115,6 +118,36 @@ export const api = {
     }),
   updateReview: (id: number, review: { disposition: string; analyst_notes: string }) =>
     request<Alert>(`/api/alerts/${id}/review`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(review),
+    }),
+
+  getCorrelationCases: (
+    filters: Record<string, string>,
+    cursor: number | null,
+    signal: AbortSignal
+  ) => {
+    const params = new URLSearchParams()
+    for (const [key, value] of Object.entries(filters)) {
+      if (value) params.set(key, value)
+    }
+    if (cursor !== null) params.set('cursor', String(cursor))
+    const query = params.toString()
+    return request<CorrelationCasePage>(
+      `/api/correlation-cases${query ? `?${query}` : ''}`,
+      { signal }
+    )
+  },
+
+  getCorrelationCase: (id: number) =>
+    request<CorrelationCaseDetail>(`/api/correlation-cases/${id}`),
+
+  updateCorrelationCaseReview: (
+    id: number,
+    review: { analyst_disposition: string; analyst_notes: string }
+  ) =>
+    request<CorrelationCaseSummary>(`/api/correlation-cases/${id}/review`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(review),
