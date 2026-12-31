@@ -576,3 +576,242 @@ class LabObservationClassificationTests(unittest.TestCase):
             self.assertEqual(record(1, raw).auth_role, "excluded")
         raw["event"]["original"] = "sshd[42]: pam_unix(sshd:auth): authentication failure; user=Alice user=other"
         self.assertIn("invalid_pam_fields", record(2, raw).issues)
+
+
+class IdentityBlockerRegressionTests(unittest.TestCase):
+    def direct_linux(self):
+        raw = ssh(user="alice", eid="linux-route")
+        raw["host"] = {"hostname": "endpoint"}
+        raw["wazuh"]["agent"] = {"id": "003", "name": "endpoint", "host": {"hostname": "endpoint"}}
+        raw["wazuh"]["protocol"] = {"location": "journald", "queue": 49}
+        raw["event"]["original"] = "Jan  2 01:02:03 endpoint sshd[42]: Failed password for alice from 192.0.2.10 port 50000 ssh2"
+        return raw
+
+    def test_linux_device_mapping_resolves_verified_direct_event_and_isolates_sources(self):
+        from app.services.auth_events import DeviceIdentityMapping
+
+        mapping = DeviceIdentityMapping(
+            origin="synthetic",
+            source_key="wazuh-lab",
+            agent_id="003",
+            agent_name="endpoint",
+            expected_host="endpoint",
+            canonical_host_id="verified-endpoint",
+            collection_location="journald",
+            collection_queue="49",
+            direct_collection=True,
+        )
+        raw = self.direct_linux()
+
+        # Without mapping, short hostname stays ambiguous.
+        self.assertEqual(record(1, raw, source="wazuh-lab").destination_host.status, "ambiguous")
+
+        # Matching origin, source, agent_id, agent_name, and host resolves.
+        resolved = extract_auth_event(alert(1, raw, source="wazuh-lab"), device_mappings=[mapping])
+        self.assertEqual(resolved.destination_host.status, "resolved")
+        self.assertEqual(resolved.destination_host.value, "mapped-device:verified-endpoint")
+        self.assertEqual(resolved.auth_role, "primary_attempt")
+
+        # Cross-source and cross-origin isolation.
+        self.assertEqual(
+            extract_auth_event(alert(2, raw, origin="operational", source="wazuh-lab"), device_mappings=[mapping]).destination_host.status,
+            "ambiguous",
+        )
+        self.assertEqual(
+            extract_auth_event(alert(3, raw, origin="synthetic", source="other-feed"), device_mappings=[mapping]).destination_host.status,
+            "ambiguous",
+        )
+
+    def test_linux_device_mapping_rejects_forwarded_and_conflicting_mappings(self):
+        from app.services.auth_events import DeviceIdentityMapping
+
+        base_mapping = DeviceIdentityMapping(
+            origin="synthetic",
+            source_key="wazuh-lab",
+            agent_id="003",
+            agent_name="endpoint",
+            expected_host="endpoint",
+            canonical_host_id="verified-endpoint",
+            collection_location="journald",
+            collection_queue="49",
+            direct_collection=True,
+        )
+        raw = self.direct_linux()
+
+        # Forwarded via differing observer.hostname.
+        fwd_obs = deepcopy(raw)
+        fwd_obs["observer"] = {"hostname": "syslog-relay.example.test"}
+        self.assertEqual(
+            extract_auth_event(alert(1, fwd_obs, source="wazuh-lab"), device_mappings=[base_mapping]).destination_host.status,
+            "ambiguous",
+        )
+
+        # Forwarded via log.source.address.
+        fwd_addr = deepcopy(raw)
+        fwd_addr["log"] = {"source": {"address": "192.0.2.250"}}
+        self.assertEqual(
+            extract_auth_event(alert(2, fwd_addr, source="wazuh-lab"), device_mappings=[base_mapping]).destination_host.status,
+            "ambiguous",
+        )
+
+        # Non-direct mapping rejected.
+        indirect = DeviceIdentityMapping(**{**base_mapping.__dict__, "direct_collection": False})
+        self.assertEqual(
+            extract_auth_event(alert(3, raw, source="wazuh-lab"), device_mappings=[indirect]).destination_host.status,
+            "ambiguous",
+        )
+
+        # Conflicting mappings for same (origin, source_key, agent_id).
+        conflict_mapping = DeviceIdentityMapping(**{**base_mapping.__dict__, "canonical_host_id": "ub-02.corp.example.test"})
+        self.assertEqual(
+            extract_auth_event(alert(4, raw, source="wazuh-lab"), device_mappings=[base_mapping, conflict_mapping]).destination_host.status,
+            "conflicting",
+        )
+
+        # Mapping conflicts with explicit host.id.
+        with_host_id = deepcopy(raw)
+        with_host_id["host"]["id"] = "different-device-id"
+        self.assertEqual(
+            extract_auth_event(alert(5, with_host_id, source="wazuh-lab"), device_mappings=[base_mapping]).destination_host.status,
+            "conflicting",
+        )
+
+    def test_device_mapping_requires_positive_route_and_unique_canonical_scope(self):
+        from dataclasses import replace
+        from app.services.auth_events import DeviceIdentityMapping
+
+        mapping = DeviceIdentityMapping("synthetic", "wazuh-lab", "003", "endpoint", "endpoint", "verified-endpoint", "journald", "49")
+        raw = self.direct_linux()
+        def resolve(value, mappings):
+            return extract_auth_event(alert(1, value, source="wazuh-lab"), device_mappings=mappings).destination_host
+
+        self.assertEqual(resolve(raw, [mapping]).status, "ambiguous")
+        verified = replace(mapping, direct_collection=True)
+        for variant in ("missing_protocol", "relayed_header", "forwarded_string", "missing_agent_host", "wrong_queue"):
+            with self.subTest(variant=variant):
+                bad = deepcopy(raw)
+                if variant == "missing_protocol":
+                    del bad["wazuh"]["protocol"]
+                elif variant == "relayed_header":
+                    bad["event"]["original"] = bad["event"]["original"].replace(" endpoint ", " different-device ")
+                elif variant == "forwarded_string":
+                    bad["event"]["forwarded"] = "true"
+                elif variant == "wrong_queue":
+                    bad["wazuh"]["protocol"]["queue"] = 57
+                else:
+                    del bad["wazuh"]["agent"]["host"]
+                self.assertNotEqual(resolve(bad, [verified]).status, "resolved")
+
+        collision = replace(verified, agent_id="004", canonical_host_id="VERIFIED-ENDPOINT")
+        self.assertEqual(resolve(raw, [verified, collision]).status, "conflicting")
+        self.assertEqual(resolve(raw, [verified, replace(collision, source_key="other")]).status, "resolved")
+        native = deepcopy(raw)
+        native["host"]["id"] = "local-id"
+        self.assertEqual(resolve(native, [replace(verified, expected_host_id="local-id")]).status, "resolved")
+        with self.assertRaises(ValueError):
+            replace(verified, canonical_host_id="host-id:local-id")
+        native["event"]["forwarded"] = True
+        self.assertEqual(resolve(native, [replace(verified, expected_host_id="local-id")]).status, "ambiguous")
+
+    def test_windows_upn_with_placeholder_domain_and_null_sid(self):
+        raw = windows("4625", eid="upn-null-sid")
+        raw["user"]["target"] = {"name": "alice@corp.example.test", "domain": "-", "id": "S-1-0-0"}
+        raw["winlog"] = {
+            "channel": "Security",
+            "record_id": 9001,
+            "event_data": {
+                "TargetUserName": "alice@corp.example.test",
+                "TargetDomainName": "-",
+                "TargetUserSid": "S-1-0-0",
+                "LogonType": "3",
+            },
+        }
+        rec = record(1, raw, source="wazuh-lab")
+        self.assertEqual(rec.target_account.status, "resolved")
+        self.assertEqual(rec.target_account.value, "alice@corp.example.test")
+        self.assertIsNone(rec.target_sid)
+        self.assertIn("null_target_sid_s_1_0_0", rec.issues)
+
+        # Bare username with placeholder domain "-" still fails closed.
+        bare = deepcopy(raw)
+        bare["user"]["target"]["name"] = "alice"
+        bare["winlog"]["event_data"]["TargetUserName"] = "alice"
+        self.assertNotEqual(record(2, bare, source="wazuh-lab").target_account.status, "resolved")
+
+        # Conflicting real domain alongside UPN still fails closed.
+        conflict = deepcopy(raw)
+        conflict["user"]["target"]["domain"] = "other.example.test"
+        conflict["winlog"]["event_data"]["TargetDomainName"] = "other.example.test"
+        self.assertNotEqual(record(3, conflict, source="wazuh-lab").target_account.status, "resolved")
+
+        # UPN and NetBIOS stay separate without explicit per-account mapping.
+        nb = windows("4625", eid="nb-1")
+        nb["user"]["target"] = {"name": "CORP\\alice"}
+        nb["winlog"] = {
+            "channel": "Security",
+            "record_id": 9002,
+            "event_data": {"TargetUserName": "CORP\\alice", "LogonType": "3"},
+        }
+        unmapped = build_auth_timelines([record(1, raw, source="wazuh-lab"), record(2, nb, source="wazuh-lab")])
+        self.assertEqual(len(unmapped.timelines), 2)
+
+    def test_account_alias_requires_verified_sid_and_compatible_real_domains(self):
+        from dataclasses import replace
+        from app.services.auth_events import AccountIdentityMapping
+
+        sid = "S-1-5-21-1-2-3-1001"
+        mapping = AccountIdentityMapping("synthetic", "wazuh-lab", "alice@corp.example.test", "CORP\\asmith", sid)
+        raw = windows("4625")
+        raw["user"]["target"] = {"name": mapping.upn, "domain": "CORP", "id": sid}
+        raw["winlog"] = {"event_data": {"TargetDomainName": "corp.example.test", "TargetUserName": "asmith"}}
+
+        def resolve(value, mappings=(mapping,), source="wazuh-lab"):
+            return extract_auth_event(alert(1, value, source=source), account_mappings=mappings)
+
+        raw["winlog"]["event_data"]["TargetUserName"] = "CORP\\asmith"
+        self.assertEqual(resolve(raw).target_account.value, "corp\\asmith")
+        qualified = deepcopy(raw)
+        del qualified["winlog"]
+        qualified["user"]["target"]["domain"] = "-"
+        self.assertEqual(resolve(qualified, source="other-feed").target_account.value, mapping.upn)
+        qualified["user"]["target"]["id"] = "S-1-0-0"
+        self.assertEqual(resolve(qualified).target_account.value, mapping.upn)
+
+        for variant in ("wrong_domain", "contradictory_sid", "unexpected_name"):
+            bad = deepcopy(raw)
+            if variant == "wrong_domain":
+                bad["winlog"]["event_data"]["TargetDomainName"] = "OTHER"
+            elif variant == "contradictory_sid":
+                bad["winlog"]["event_data"]["TargetUserSid"] = "S-1-0-0"
+            else:
+                bad["winlog"]["event_data"]["TargetUserName"] = "CORP\\different"
+            self.assertIsNone(resolve(bad).target_account.value, variant)
+        collision = replace(mapping, upn="other@corp.example.test", sid="S-1-5-21-1-2-3-1002")
+        self.assertEqual(resolve(raw, (mapping, collision)).target_account.status, "conflicting")
+        with self.assertRaises(ValueError):
+            replace(mapping, netbios_account="unqualified")
+
+
+class MappedTimelineTests(IsolatedDatabase):
+    def test_database_timeline_keeps_source_scope_and_thresholds_disabled(self):
+        from app.services.auth_events import DeviceIdentityMapping
+
+        migrate(self.engine)
+        raw = ssh()
+        raw["host"] = {"hostname": "endpoint"}
+        raw["wazuh"]["agent"] = {"id": "003", "name": "endpoint", "host": {"hostname": "endpoint"}}
+        raw["wazuh"]["protocol"] = {"location": "journald", "queue": "49"}
+        raw["event"]["original"] = "Jan  2 01:02:03 endpoint sshd[42]: Failed password for Alice from 192.0.2.10 port 50000 ssh2"
+        mapping = DeviceIdentityMapping("synthetic", "approved", "003", "endpoint", "endpoint",
+                                        "stable-endpoint", "journald", "49", direct_collection=True)
+        with Session(self.engine) as db:
+            db.add_all([alert(1, raw, source="approved"), alert(2, raw, source="unapproved")])
+            db.commit()
+            kwargs = dict(origin="synthetic", start_utc=START, end_utc=END, device_mappings=[mapping])
+            approved = build_auth_timelines_from_db(db, source_key="approved", **kwargs)
+            unapproved = build_auth_timelines_from_db(db, source_key="unapproved", **kwargs)
+            self.assertEqual(approved.timelines[0].primary_failure_record_count, 1)
+            self.assertFalse(approved.timelines[0].entries[0].countable_for_threshold)
+            self.assertFalse(approved.truncated)
+            self.assertEqual(unapproved.timelines, ())
+            self.assertEqual(unapproved.excluded_groups[0].reason, "incomplete_entities")

@@ -4,13 +4,21 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass
-from typing import Iterable
+from collections.abc import Iterable, Sequence
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, load_only
 
 from app.models import Alert
-from app.services.auth_events import AuthEventRecord, AuthOutcome, AuthRole, extract_auth_event, reconcile_occurrence
+from app.services.auth_events import (
+    AccountIdentityMapping,
+    AuthEventRecord,
+    AuthOutcome,
+    AuthRole,
+    DeviceIdentityMapping,
+    extract_auth_event,
+    reconcile_occurrence,
+)
 from app.services.wazuh_time import preserve_utc_nanos
 
 DEFAULT_MAX_ALERTS = 1000
@@ -243,6 +251,8 @@ def build_auth_timelines_from_db(
     start_utc: str,
     end_utc: str,
     max_alerts: int = DEFAULT_MAX_ALERTS,
+    device_mappings: Sequence[DeviceIdentityMapping] | None = None,
+    account_mappings: Sequence[AccountIdentityMapping] | None = None,
 ) -> TimelineBuildResult:
     start = preserve_utc_nanos(start_utc)
     end = preserve_utc_nanos(end_utc)
@@ -250,5 +260,14 @@ def build_auth_timelines_from_db(
         raise ValueError("end_utc must be after start_utc")
     alerts, truncated = load_auth_candidate_alerts(db, origin=origin, source_key=source_key, max_alerts=max_alerts)
     return build_auth_timelines(
-        (extract_auth_event(alert) for alert in alerts), truncated=truncated, window=(start, end),
+        (
+            extract_auth_event(
+                alert,
+                device_mappings=device_mappings,
+                account_mappings=account_mappings,
+            )
+            for alert in alerts
+        ),
+        truncated=truncated,
+        window=(start, end),
     )

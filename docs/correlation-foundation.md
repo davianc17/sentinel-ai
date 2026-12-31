@@ -64,3 +64,22 @@ Reviewed uncommitted changes on `refactor/engineering-quality` over `43de256`.
 The [authentication validation record](authentication-validation.md) separates reported lab counts, checked behavior, and remaining prerequisites. Six reported Windows submissions yielded seven failure records. Five reported SSH failures yielded ten Wazuh findings. The offline tests exercise a synthetic seven-record Windows sequence and a synthetic SSH/password/PAM sequence. They do not reconstruct or label the operator's data.
 
 **Offline verification:** 83 backend tests passed, including 30 correlation tests. All four normalizer fixtures and dependency checks passed. The existing Starlette TestClient deprecation warning remains. Both rules stay deferred until attempt identity and occurrence-window coverage have been validated.
+
+## Independent identity-resolution review
+
+Reviewed the worktree over `e70e557` on `refactor/engineering-quality`.
+
+- **High — collection provenance.** The draft defaulted to direct collection and treated absent forwarding markers as sufficient. Mapping now requires an explicit direct-route assertion and corroboration from the source-scoped Wazuh enrollment, agent hostname, reported hostname, original syslog header, collection location, and queue. Forwarding or conflicting host evidence blocks the mapped scope. A local journal can still contain relayed records. Approval must cover the actual endpoint and collection route for the period under review. [Wazuh field semantics](https://documentation.wazuh.com/current/user-manual/reference/wazuh-common-schema/how-wazuh-uses-wcs-fields.html)
+- **High — identity collision.** Mapped devices have a separate namespace. Duplicate canonical labels across enrollments or contradictory bindings within a source scope fail closed. An explicit `host.id` must match the mapping's independently supplied expected ID to use that mapping. An unrelated source does not inherit a mapping.
+- **High — account equivalence.** A `-` domain placeholder can accompany an otherwise exact, qualified UPN. A null target SID is recorded and supplies no verified alias. A UPN-to-NetBIOS alias requires an explicit source-scoped per-account assertion and a matching non-null target SID in the finding. Conflicting SIDs, actual domain values outside the verified alias, many-to-one alias collisions, and unqualified targets remain unresolved. [Microsoft account naming properties](https://learn.microsoft.com/en-us/windows/win32/ad/naming-properties)
+
+The [isolated revalidation](authentication-validation.md#isolated-identity-revalidation) records the LAB results. No Windows account alias was used. Primary record classifications carry zero threshold eligibility.
+
+### Required occurrence-coverage contract for future rules
+
+1. Pin the origin, source, query identity, approved streams and device/account mapping version. Count distinct qualifying primary **log records**, after underlying-event deduplication, and label the match in those units. The Windows exercise yielded extra native records per submission. The SSH exercise supplies no one-to-one PAM pairing. Neither establishes rates of human attempts.
+2. Establish a consistent local snapshot of the receipt data and its coverage. A completed upper checkpoint alone does not prove the lower receipt boundary was included, every stream was represented, or a late-indexed finding was visible to that PIT. An evaluator needs known coverage at both bounds and an explicit policy for overlapping polls, upstream gaps, and late or missing records.
+3. To evaluate `[start_utc, end_utc)` by occurrence, define and validate how clock skew and delivery delay translate it to a wider receipt interval, or establish another source-backed completeness guarantee. Wait through the validated lateness horizon, require a complete non-truncated local scan for the relevant scope, and apply exact occurrence bounds. If that guarantee is unavailable, abstain. Even then, completeness is relative to the approved observable feed, since endpoint logging and forwarding can miss activity.
+4. Hold unresolved or conflicting records outside eligible evidence and abstain where missing evidence can change a scoped decision. For a failure-then-success sequence, require a verified common host/account scope and strict occurrence-time ordering. Do not use finding ID or insertion order to decide succession at an equal timestamp.
+
+These requirements are a proposed contract. The bounded reader and receipt checkpoint do not enforce it. `CORR-001` and `CORR-002` remain deferred.

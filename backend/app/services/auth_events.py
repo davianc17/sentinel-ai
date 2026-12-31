@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from ipaddress import ip_address
 from typing import Literal
@@ -37,7 +38,7 @@ _EXCLUDED_TYPES = frozenset({"end"})
 _SSH_PROCESSES = frozenset({"sshd", "sshd-session", "sshd-auth"})
 _SYSLOG = re.compile(
     r"(?:(?:[A-Z][a-z]{2} +[0-9]{1,2} [0-9]{2}:[0-9]{2}:[0-9]{2}|"
-    r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[^ ]+) [^ ]+ )?"
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[^ ]+) (?P<reported_host>[^ ]+) )?"
     r"(?P<program>[a-z][a-z0-9_-]*)(?:\[(?P<pid>[1-9][0-9]{0,9})\])?: (?P<body>.+)"
 )
 _SSH_PASSWORD = re.compile(
@@ -71,6 +72,58 @@ class ExtractedField:
     source_field: str | None
     status: FieldStatus
     candidates: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class DeviceIdentityMapping:
+    """Explicit, verified, source-scoped mapping for directly collected Linux logs."""
+
+    origin: str
+    source_key: str
+    agent_id: str
+    agent_name: str
+    expected_host: str
+    canonical_host_id: str
+    collection_location: str
+    collection_queue: str
+    direct_collection: bool = False
+    expected_host_id: str | None = None
+
+    def __post_init__(self):
+        for value in (self.origin, self.source_key, self.agent_id, self.agent_name, self.expected_host,
+                      self.canonical_host_id, self.collection_location, self.collection_queue):
+            if not isinstance(value, str) or not 1 <= len(value) <= 255 or re.search(r"[\x00-\x20\x7f]", value):
+                raise ValueError("Invalid device identity mapping field")
+        if (type(self.direct_collection) is not bool
+                or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", self.canonical_host_id)
+                or not re.fullmatch(r"[0-9]{1,3}", self.collection_queue)
+                or not _host_name(self.expected_host)):
+            raise ValueError("Invalid device identity mapping scope")
+        if self.expected_host_id is not None and (
+            not isinstance(self.expected_host_id, str)
+            or not re.fullmatch(r"[a-zA-Z0-9_.:-]{1,255}", self.expected_host_id)
+            or self.expected_host_id == "-"
+        ):
+            raise ValueError("Invalid expected host ID")
+
+
+@dataclass(frozen=True)
+class AccountIdentityMapping:
+    """One externally verified account alias, anchored to its target SID."""
+
+    origin: str
+    source_key: str
+    upn: str
+    netbios_account: str
+    sid: str
+
+    def __post_init__(self):
+        if (not isinstance(self.origin, str) or not self.origin or not isinstance(self.source_key, str)
+                or not self.source_key or not isinstance(self.upn, str) or not _qualified_upn(self.upn.lower())
+                or not isinstance(self.netbios_account, str) or not _netbios_account(self.netbios_account.lower())
+                or "." in self.netbios_account.split("\\", 1)[0]
+                or not isinstance(self.sid, str) or _normalize_sid(self.sid) in {None, "S-1-0-0"}):
+            raise ValueError("Invalid account alias mapping")
 
 
 @dataclass(frozen=True)
@@ -119,6 +172,12 @@ def _clean_text(value: object) -> str | None:
 def _normalize_host(value: str) -> str:
     # Lowercase and strip trailing FQDN dot so comparisons are consistent.
     return value.strip().rstrip(".").lower()
+
+
+def _host_name(value: str) -> str | None:
+    if re.fullmatch(r"[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*\.?", value):
+        return _normalize_host(value)
+    return None
 
 
 def _extract_distinct_field(
@@ -230,8 +289,60 @@ def _extract_source_ip(
     )
 
 
+def _resolve_device_mapping(
+    raw: dict,
+    alert: Alert,
+    names: ExtractedField,
+    device_mappings: Sequence[DeviceIdentityMapping] | None,
+) -> ExtractedField | None:
+    if not device_mappings:
+        return None
+    agent_id = get_nested(raw, "wazuh.agent.id")
+    scoped = [m for m in device_mappings if (m.origin, m.source_key) == (alert.origin, alert.source_key)]
+    matches = {m for m in scoped if m.agent_id == agent_id}
+    if not matches:
+        return None
+    if len(matches) != 1:
+        return ExtractedField(None, None, "conflicting", names.candidates)
+    mapping = next(iter(matches))
+    canonical = mapping.canonical_host_id.lower()
+    if any(m.agent_id != agent_id and m.canonical_host_id.lower() == canonical for m in scoped):
+        return ExtractedField(None, None, "conflicting", names.candidates)
+
+    expected_host = _normalize_host(mapping.expected_host)
+    host_id = get_nested(raw, "host.id")
+    if ((host_id is not None and host_id != mapping.expected_host_id)
+            or (names.value is not None and names.value != expected_host)):
+        return ExtractedField(None, None, "conflicting", names.candidates)
+
+    agent_name = get_nested(raw, "wazuh.agent.name")
+    agent_host = get_nested(raw, "wazuh.agent.host.hostname")
+    original = get_nested(raw, "event.original")
+    header = _SYSLOG.fullmatch(original) if isinstance(original, str) and len(original) <= 8192 else None
+    origin_hosts = [get_nested(raw, key) for key in ("observer.hostname", "log.syslog.hostname")]
+    forwarded = get_nested(raw, "event.forwarded")
+    if (any(value is not None and (not isinstance(value, str) or _host_name(value) != expected_host) for value in origin_hosts)
+            or get_nested(raw, "log.source.address") is not None
+            or (forwarded is not None and forwarded is not False)):
+        return ExtractedField(None, None, "ambiguous", names.candidates)
+    if (not mapping.direct_collection or names.value != expected_host
+            or (mapping.expected_host_id is not None and host_id is None)
+            or not isinstance(agent_name, str) or agent_name.casefold() != mapping.agent_name.casefold()
+            or not isinstance(agent_host, str) or _host_name(agent_host) != expected_host
+            or header is None or not header["reported_host"] or _host_name(header["reported_host"]) != expected_host
+            or get_nested(raw, "wazuh.protocol.location") != mapping.collection_location
+            or _clean_text(get_nested(raw, "wazuh.protocol.queue")) != mapping.collection_queue):
+        return ExtractedField(None, None, "ambiguous", names.candidates)
+    return ExtractedField(f"mapped-device:{canonical}", "device_mapping:verified_collection_route", "resolved", names.candidates)
+
+
 def _extract_destination_host(
-    raw: dict, alert: Alert, xml: WindowsEventXml | None = None
+    raw: dict,
+    alert: Alert,
+    xml: WindowsEventXml | None = None,
+    *,
+    platform: Platform = "unknown",
+    device_mappings: Sequence[DeviceIdentityMapping] | None = None,
 ) -> ExtractedField:
     # The host reported by the log may differ from the Wazuh collector.
     host_candidates = [
@@ -242,11 +353,13 @@ def _extract_destination_host(
     ]
     if xml is not None and xml.computer is not None:
         host_candidates.append(("event.original:Computer", xml.computer))
-    names = _extract_distinct_field(host_candidates, lambda value: _normalize_host(value) if re.fullmatch(
-        r"[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*\.?", value
-    ) else None)
+    names = _extract_distinct_field(host_candidates, _host_name)
     if names.status in {"ambiguous", "conflicting"}:
         return names
+    if platform == "linux":
+        mapped = _resolve_device_mapping(raw, alert, names, device_mappings)
+        if mapped is not None:
+            return mapped
     host_id = get_nested(raw, "host.id")
     if host_id is not None:
         if not isinstance(host_id, str) or not host_id.strip() or host_id.strip() == "-":
@@ -259,6 +372,25 @@ def _extract_destination_host(
     return names
 
 
+def _account_domain(value: str) -> str | None:
+    if value == "." or re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_-]*(?:\.[a-zA-Z0-9][a-zA-Z0-9-]*)*", value):
+        return value.lower()
+    return None
+
+
+def _qualified_upn(value: str) -> bool:
+    user, separator, realm = value.partition("@")
+    labels = realm.split(".")
+    return (len(value) <= 255 and bool(separator and user) and not re.search(r"[\x00-\x20\x7f\\:]", user)
+            and len(labels) >= 2 and all(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label) for label in labels))
+
+
+def _netbios_account(value: str) -> bool:
+    realm, separator, user = value.partition("\\")
+    return (len(value) <= 255 and bool(separator and user and user != "-" and _account_domain(realm))
+            and not re.search(r"[\x00-\x20\x7f\\@:]+", user))
+
+
 def _extract_target_account(
     raw: dict,
     alert: Alert,
@@ -266,6 +398,8 @@ def _extract_target_account(
     *,
     xml: WindowsEventXml | None = None,
     linux: LinuxEvidence | None = None,
+    account_mappings: Sequence[AccountIdentityMapping] | None = None,
+    target_sid: str | None = None,
 ) -> ExtractedField:
     if platform == "windows":
         domain_candidates = [
@@ -274,39 +408,64 @@ def _extract_target_account(
         ]
         if xml is not None and "TargetDomainName" in xml.event_data:
             domain_candidates.append(("event.original:TargetDomainName", xml.event_data["TargetDomainName"]))
-        domain = _extract_distinct_field(
-            domain_candidates,
-            lambda value: value.lower() if value != "-" and not any(c in value for c in "\\@:") else None,
-        )
-        if domain.status in {"conflicting", "ambiguous"}:
-            return domain
 
-        def qualify(value: str) -> str | None:
-            value = value.lower()
-            if value == "-" or re.search(r"[\x00-\x20:]", value):
-                return None
-            if "\\" in value:
-                parts = value.split("\\")
-                if len(parts) != 2 or not all(parts) or "@" in value:
-                    return None
-                if domain.value is not None and parts[0] != domain.value:
-                    return None
-                return value
-            if "@" in value:
-                parts = value.split("@")
-                if len(parts) != 2 or not all(parts):
-                    return None
-                if domain.value and parts[1] != domain.value:
-                    return None
-                return value
-            return f"{domain.value}\\{value}" if domain.value else None
-
+        real_domain_candidates = [
+            (path, val) for path, val in domain_candidates
+            if not (isinstance(val, str) and val.strip() == "-")
+        ]
+        domains = _extract_distinct_field(real_domain_candidates, _account_domain)
         name_candidates = [
             ("user.target.name", get_nested(raw, "user.target.name")),
             ("winlog.event_data.TargetUserName", get_nested(raw, "winlog.event_data.TargetUserName")),
         ]
         if xml is not None and "TargetUserName" in xml.event_data:
             name_candidates.append(("event.original:TargetUserName", xml.event_data["TargetUserName"]))
+        names = {v.strip().lower() for _, v in name_candidates if isinstance(v, str)}
+        aliases = [m for m in account_mappings or () if (m.origin, m.source_key) == (alert.origin, alert.source_key)]
+        relevant = [m for m in aliases if names & {m.upn.lower(), m.netbios_account.lower()}
+                    or (target_sid is not None and target_sid == _normalize_sid(m.sid))]
+        if relevant:
+            # Reject overlapping assertions, including two UPNs pointing to one
+            # account or the same account text pointing to different target SIDs.
+            canonical = {(m.upn.lower(), m.netbios_account.lower(), _normalize_sid(m.sid)) for m in relevant}
+            if len(canonical) != 1:
+                return ExtractedField(None, None, "conflicting", tuple(sorted(names)))
+            upn, netbios, sid = next(iter(canonical))
+            if any(m.upn.lower() != upn and (m.netbios_account.lower() == netbios or _normalize_sid(m.sid) == sid) for m in aliases):
+                return ExtractedField(None, None, "conflicting", tuple(sorted(names)))
+            if target_sid is not None and target_sid != sid:
+                return ExtractedField(None, None, "conflicting", tuple(sorted(names)))
+            if target_sid == sid and names & {upn, netbios}:
+                dns, realm = upn.split("@", 1)[1], netbios.split("\\", 1)[0]
+                if not all(isinstance(v, str) and _account_domain(v.strip()) in {dns, realm}
+                           for _, v in real_domain_candidates if v is not None):
+                    return ExtractedField(None, None, "conflicting", domains.candidates)
+                aliases_for_target = {upn, netbios}
+                if domains.candidates == (realm,):
+                    aliases_for_target.add(netbios.split("\\", 1)[1])
+                return _extract_distinct_field(name_candidates, lambda v: netbios if v.lower() in aliases_for_target else None)
+
+        if domains.status in {"conflicting", "ambiguous"}:
+            return domains
+
+        def qualify(value: str) -> str | None:
+            value = value.lower()
+            if value == "-" or re.search(r"[\x00-\x20:]", value):
+                return None
+            if "\\" in value:
+                if not _netbios_account(value):
+                    return None
+                if domains.value is not None and value.split("\\", 1)[0] != domains.value:
+                    return None
+                return value
+            if "@" in value:
+                if not _qualified_upn(value):
+                    return None
+                if domains.value and value.split("@", 1)[1] != domains.value:
+                    return None
+                return value
+            return f"{domains.value}\\{value}" if domains.value else None
+
         return _extract_distinct_field(name_candidates, qualify)
     if platform == "linux":
         target = get_nested(raw, "user.target.name")
@@ -685,16 +844,21 @@ def _windows_channel(raw: dict, xml: WindowsEventXml | None = None) -> Extracted
     return _extract_distinct_field(candidates, str.lower)
 
 
-def _extract_windows_sid(raw: dict, xml: WindowsEventXml | None) -> ExtractedField:
+def _extract_windows_sid(raw: dict, xml: WindowsEventXml | None) -> tuple[ExtractedField, bool]:
     candidates = [
         ("user.target.id", get_nested(raw, "user.target.id")),
         ("winlog.event_data.TargetUserSid", get_nested(raw, "winlog.event_data.TargetUserSid")),
         ("event.original:TargetUserSid", xml.event_data.get("TargetUserSid") if xml else None),
     ]
-    return _extract_distinct_field([
+    saw_null_sid = any(
+        isinstance(value, str) and value.strip().upper() == "S-1-0-0"
+        for _, value in candidates
+    )
+    field = _extract_distinct_field([
         (path, value) for path, value in candidates
         if not isinstance(value, str) or value.strip().upper() not in {"-", "S-1-0-0"}
     ], _normalize_sid)
+    return field, saw_null_sid
 
 
 def _normalize_sid(value: str) -> str | None:
@@ -705,7 +869,12 @@ def _normalize_sid(value: str) -> str | None:
     return value if authority < 2**48 and all(part < 2**32 for part in parts) else None
 
 
-def extract_auth_event(alert: Alert) -> AuthEventRecord:
+def extract_auth_event(
+    alert: Alert,
+    *,
+    device_mappings: Sequence[DeviceIdentityMapping] | None = None,
+    account_mappings: Sequence[AccountIdentityMapping] | None = None,
+) -> AuthEventRecord:
     raw = alert.raw_data if isinstance(alert.raw_data, dict) else {}
     platform = _detect_platform(raw, alert)
     xml_result = parse_windows_event_xml(get_nested(raw, "event.original")) if platform == "windows" else None
@@ -722,16 +891,27 @@ def extract_auth_event(alert: Alert) -> AuthEventRecord:
     event_time_nanos, event_time_source, precision, time_issues = _extract_event_time(raw, xml)
     issues.extend(time_issues)
 
-    destination_host = _extract_destination_host(raw, alert, xml)
+    destination_host = _extract_destination_host(
+        raw, alert, xml, platform=platform, device_mappings=device_mappings
+    )
     source_ip = _extract_source_ip(raw, alert.source_ip, xml, linux)
+    if platform == "windows":
+        sid, saw_null_sid = _extract_windows_sid(raw, xml)
+        if saw_null_sid and sid.status == "missing":
+            issues.append("null_target_sid_s_1_0_0")
+        elif saw_null_sid and sid.value is not None:
+            sid = ExtractedField(None, None, "conflicting", sid.candidates)
+    else:
+        sid = ExtractedField(None, None, "missing")
     target_account = _extract_target_account(
         raw,
         alert,
         platform,
         xml=xml,
         linux=linux,
+        account_mappings=account_mappings,
+        target_sid=sid.value,
     )
-    sid = _extract_windows_sid(raw, xml) if platform == "windows" else ExtractedField(None, None, "missing")
     if sid.status in {"ambiguous", "conflicting"}:
         issues.append(f"target_sid_{sid.status}")
         target_account = ExtractedField(None, None, sid.status, target_account.candidates)

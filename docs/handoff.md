@@ -1,6 +1,6 @@
 # Sentinel AI coding-agent handoff
 
-**Snapshot:** December 31, 2026 · `refactor/engineering-quality` · Authentication classification review complete. This checkpoint builds on `43de256`.
+**Snapshot:** December 31, 2026 · `refactor/engineering-quality` · Identity-resolution review and isolated revalidation complete. This checkpoint builds on `e70e557`. Threshold eligibility remains disabled.
 
 Read [AGENTS.md](../AGENTS.md) for canonical instructions, architectural decisions, verified progress, and the roadmap. Use [benchmarks.md](benchmarks.md) for quantitative results and reproduction details, and [developer-guide.md](developer-guide.md) for a student-oriented walkthrough of the live codebase.
 
@@ -66,7 +66,24 @@ The pre-trial work on `refactor/engineering-quality` preserved `main` at `67f89c
   [operator procedure](wazuh-connector.md#operator-controlled-bounded-live-ingestion-procedure).
   No live Indexer call or permission change was performed.
 
-## Latest verification (December 31, 2026 — Auth classification layer)
+## Latest verification (December 31, 2026 — Identity resolution)
+
+This checkpoint covers the authentication event and timeline services,
+regression tests, and updates to the foundation, validation, and handoff
+documents. The corrected scoped device mapping resolved the Linux LAB
+records. An exact UPN with placeholder domain evidence resolved the eight
+Windows LAB failure records without equating them to LAB-01's successful
+account scope. All four LAB counts matched the reported record counts.
+The isolated SQLite digest, integrity, and foreign-key checks matched before
+and after. All 136 rows were scanned and 50 timeline entries were returned.
+No live Indexer connection was made. See the [sanitized revalidation](authentication-validation.md#isolated-identity-revalidation).
+
+From `backend`, the project virtual environment passed `python -B -m unittest
+discover -q` (89 tests, including 36 correlation tests), `python -B test_normalizer.py`
+(4/4), and `python -B -m pip check`. The existing Starlette TestClient
+transport deprecation warning remains.
+
+## Previous verification (December 31, 2026 — Auth classification layer)
 
 The review hardened Windows XML parsing, compared native and normalized
 evidence, separated account representations, and required structured
@@ -145,9 +162,12 @@ digest unchanged. `git diff --check` passed during the documentation review.
    containing multiple records for an attempt, retries, conflicting copies,
    and delayed arrival. Measure how that mapping handles gaps in host and
    account evidence. The 40 stored findings provide field coverage only.
-3. Decide how to guarantee occurrence-window completeness under a bounded
-   reader before enabling thresholds. An incomplete or unverified timeline
-   must not feed `CORR-001` or `CORR-002`. Both rules remain unimplemented.
+3. After approval, turn the [occurrence-coverage contract](correlation-foundation.md#required-occurrence-coverage-contract-for-future-rules)
+   into an explicit evaluator input and abstention gate. Validate both receipt
+   boundaries, late-arrival handling, and strict occurrence ordering on a
+   stable snapshot. Consider a Linux-only record-count pilot first. Windows
+   fail-then-success remains blocked by unresolved cross-account identity in
+   the lab sample. Both rules remain unimplemented.
 
 Further live testing and any API, schema, or infrastructure work require
 separate approval. See the [foundation review](correlation-foundation.md) for

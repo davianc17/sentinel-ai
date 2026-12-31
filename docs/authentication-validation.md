@@ -35,3 +35,19 @@ The bounded SQLite scan restricts source and origin, then applies exact occurren
 ## Gate for an evaluator
 
 Before approving rules, validate one source-specific terminal-record or attempt-identity policy with operator-labeled sequences. Include retries within one connection, one action with multiple records, independent actions with overlapping context, unequal Wazuh finding multiplicity, and delayed receipt. Preserve sanitized counts and field paths only. An evaluator needs evidence that the candidate set covers the occurrence window, a stable attempt mapping, and explicit abstention on conflicts or incomplete scope. Future live checks require separate approval and an isolated database.
+
+## Isolated identity revalidation
+
+The independent review ran the worktree based on `e70e557` over the existing isolated authentication database for the December 31, 2026 receipt window `[16:20, 16:53)` UTC. SQLite was opened with `mode=ro` and `query_only`. All 136 findings were unique and operational, their preserved source copies matched, and the checkpoint was complete. SQLite integrity passed and foreign-key checks found zero violations before and after. The database digest matched.
+
+The run used one in-memory mapping for the known monitored Linux endpoint and one source. All 31 inspected system-auth rows agreed on the endpoint hostname across the enrolled Wazuh agent, normalized evidence, and original syslog header. They also agreed on the `journald` collection location and log-collector queue. These are affirmative route checks within the lab scope. The stored evidence cannot independently certify the historical absence of local journal relaying. No account alias was configured.
+
+| Scenario | Expected | Actual |
+|---|---|---|
+| LAB-01 | One primary RDP success | One primary Windows Type 10 success with the nominated native identity. |
+| LAB-02 | One primary SSH password success | One primary Linux success with the scoped device mapping. |
+| LAB-03 | Eight distinct primary Windows failures including calibration | Eight primary records with distinct native identities. A shared ActivityID did not collapse them. They shared one exact UPN scope, had null target SIDs, and did not join the LAB-01 success scope. |
+| LAB-04 | Five primary failures, two primary successes, and five PAM companions | All 12 entries in one scope. The first success preceded the five password failures and interleaved companions. The second success followed the last failure. No one-to-one PAM pairing was inferred. |
+| Lifecycle and privilege | Zero primary records | Seven connection, two logoff, and four sudo records were excluded. Explicit-credential, privilege, and ticket/credential-validation records stayed contextual or excluded. |
+
+The bounded scan read all 136 rows without truncation and classified 62 as authentication-related. It returned 50 entries across 12 timelines with zero threshold-eligible entries. Twelve contextual Windows successes were excluded for incomplete entities. All 12 had an unresolved client IP, and two also had unresolved accounts. No explicit identity conflicts appeared in the sample. Both the normal reader and reversed-input evaluation returned identical results. See the [coverage contract](correlation-foundation.md#required-occurrence-coverage-contract-for-future-rules) for the remaining gate.
