@@ -1,156 +1,142 @@
-﻿# Sentinel AI
 
-**Local security operations dashboard with evidence-linked AI assistance.**
+# Sentinel AI
 
-Sentinel AI imports Wazuh findings, preserves their provenance, and gives analysts a workspace for triage and investigation. Analysts can review findings from any source origin and run local Ollama assessments on synthetic findings.
+![Version](https://img.shields.io/badge/version-1.0.0-blue)
+![Tests](https://img.shields.io/badge/tests-124%20passing-brightgreen)
+![License](https://img.shields.io/badge/license-MIT-green)
 
-## Video Demonstration
+A local, AI-assisted security operations platform combining Wazuh security telemetry, deterministic event correlation, evidence-linked investigations, and locally hosted large language models.
 
-The video and screenshots show an earlier version of the interface.
+Sentinel AI is designed to explore security engineering, software architecture, security automation, and responsible AI-assisted incident analysis within a controlled laboratory environment.
 
-[![Watch the Sentinel AI Demonstration](https://img.youtube.com/vi/to7COcyVQFg/maxresdefault.jpg)](https://www.youtube.com/watch?v=to7COcyVQFg)
+## Release Status
 
-[Watch the full demonstration on YouTube](https://www.youtube.com/watch?v=to7COcyVQFg)
+**Current version:** v1.0.0  
+**Released:** December 31, 2026
+
+[View Release](https://github.com/davianc17/sentinel-ai/releases/tag/v1.0.0) | [CI Results](https://github.com/davianc17/sentinel-ai/actions/runs/53022586805)
 
 ## Application Preview
 
-![Sentinel Security Dashboard](screenshots/dashboard.png)
+![Sentinel AI Dashboard](screenshots/dashboard.png)
 
-## Features
+*Application screenshots represent an earlier version of the interface.*
 
-- Security operations dashboard with severity visualization.
-- Bounded manual Wazuh JSON import with normalized timestamps and severity, source-scoped deduplication, and retained raw evidence.
-- Read-only Wazuh ingestion with resumable PIT pagination and replay-safe checkpoints.
-- Searchable, paginated alerts with severity, asset, and origin filters.
-- Analyst dispositions and investigation notes saved per alert and per correlation case.
-- Deterministic Linux SSH correlation (`CORR-001` / `CORR-002`) with persistent cases (schema v8), separate PAM companion evidence, chronological evidence timelines, and evidence-grounded AI assessments for **synthetic** cases (operational correlation and AI remain disabled pending live acceptance).
-- Read-only Wazuh connector status panel (`Settings`) showing persisted checkpoint state without exposing credentials or initiating live requests.
-- Reproducible multi-stage Dockerfiles, loopback-only `docker-compose.yml`, and [deployment guide](docs/deployment.md).
-- Real local `qwen3:8b` synthetic evaluation ([12 scenarios](docs/benchmarks.md#december-31-2026--real-local-qwen38b-correlation-evaluation-synthetic)): 12/12 schema valid, 12/12 valid evidence references, 12/12 uncertainty handling, 10/12 strict substring injection check, 6.851 s median latency.
-- Evidence-linked AI assessments with versioned snapshots, persistent investigation history, and Markdown report export.
-- Observed asset inventory, MITRE metadata from imported findings, and backend and inference health monitoring.
+## Key Features
 
-## AI-Assisted Investigation
+### Security Operations
 
-![AI Investigation](screenshots/ai-investigation.png)
+- Automated, read-only Wazuh finding ingestion
+- Paginated collection with persistent checkpoints
+- Source-scoped deduplication
+- Windows and Linux authentication-event normalization
+- Deterministic authentication-event correlation
+- Rolling-window authentication failure detection
+- Searchable and filterable security findings
+- Evidence-linked investigation records
+- Persistent analyst dispositions and investigation notes
 
-Sentinel sends a bounded set of allowlisted fields from a synthetic finding to loopback Ollama. The model selects source values by evidence ID and cites evidence for inferences and hypotheses. Recommendations are advisory, and the assessment can explicitly identify insufficient evidence. The backend checks the schema and citations before saving the assessment, the exact projected evidence, and the model, schema, prompt, projection, timestamp, and duration metadata.
+### AI-Assisted Investigation
 
-Analyst disposition and notes are recorded separately from model output. Valid citations establish which evidence the model referenced. The analyst still evaluates whether that evidence supports its conclusions. [Assessment design](docs/architecture.md#evidence-linked-ai-assessments)
+- Local LLM inference through Ollama
+- Qwen3 8B model integration
+- Structured AI response validation
+- Evidence-reference validation
+- Versioned evidence snapshots
+- Explicit uncertainty handling
+- Bounded model inputs
+- Prompt-injection evaluation
+- Human-reviewed security assessments
+
+### Software Engineering
+
+- FastAPI REST backend
+- React and TypeScript frontend
+- Transactional SQLite persistence
+- Database migrations
+- Dockerized frontend and backend
+- Automated regression testing
+- GitHub Actions continuous integration
+- Persistent storage across container rebuilds
 
 ## Technology Stack
 
 | Component | Technology |
 |---|---|
 | Frontend | React, TypeScript, Vite |
-| Styling | Tailwind CSS |
-| Visualization | Recharts |
 | Backend | Python, FastAPI |
 | Database | SQLite, SQLAlchemy |
-| AI inference | Local Ollama, configurable model with Qwen3 8B as the default |
-| SIEM integration | Wazuh JSON imports and opt-in read-only indexer CLI |
-| Tests and CI | Python unittest, FastAPI TestClient, HTTPX MockTransport, GitHub Actions |
-| Virtualization | VMware Workstation |
+| Validation | Pydantic |
+| AI Inference | Ollama, Qwen3:8b |
+| Security Monitoring | Wazuh, OpenSearch |
+| Deployment | Docker, Docker Compose, Nginx |
+| Testing | Python unittest, frontend automated tests |
+| CI | GitHub Actions |
 
 ## Architecture
 
-Manual exports support local investigation without a SIEM connection. The optional CLI reads from the Wazuh Indexer and writes findings to the same SQLite schema consumed by the API.
-
 ```mermaid
-flowchart TD
-    A[Wazuh JSON export] --> B[FastAPI import and normalization]
-    B --> D[(SQLite)]
-    W[Wazuh indexer] -.->|Read-only HTTPS with PIT| C[Opt-in connector CLI]
-    C -->|Findings and checkpoints| D
-    F[React analyst workspace] <-->|Alerts, analyst review, investigations| B
-    B <-->|Bounded synthetic evidence and assessments| E[Loopback Ollama]
-    F --> G[Markdown report export]
+flowchart LR
+    A[Enterprise Security Lab] --> B[Wazuh Indexer]
+    B --> C[Read-Only Ingestion]
+    C --> D[Normalization and Deduplication]
+    D --> E[(SQLite)]
+    E --> F[FastAPI Backend]
+    F --> G[React Dashboard]
+    E --> H[Correlation Engine]
+    H --> F
+    F -->|Synthetic scenarios only| I[Local Ollama Inference]
+    I --> J[Schema and Evidence Validation]
+    J --> E
 ```
 
-See [Architecture Documentation](docs/architecture.md) for additional details.
+The application separates evidence collection, deterministic analysis, model-generated assessments, and human analyst decisions.
 
-### Read-only Wazuh connector
+Operational security findings and synthetic evaluation scenarios are handled separately.
 
-The one-shot CLI uses certificate-verified HTTPS, scoped index searches, bounded pages, retry backoff, and replay-safe SQLite checkpoints. It reports source freshness from the last completed window. On December 31, 2026, an operator validated bounded ingestion against Wazuh 5.0.0 and OpenSearch 3.6.0. The first pass stored **40 operational findings** across three invocations. Replaying the same window detected **40 duplicates with zero new inserts**. A read-only SQLite check confirmed the final count, unique identities, and completed checkpoint. [Connector reference](docs/wazuh-connector.md) · [Live acceptance record](docs/wazuh-live-acceptance.md)
+## Verified Engineering Results
 
-## Getting Started
+| Metric | Result |
+|---|---:|
+| Backend automated tests | 119 |
+| Frontend automated tests | 5 |
+| Total automated tests | 124 |
+| Hosted CI jobs | 3/3 passed |
+| Live Wazuh findings ingested | 136 |
+| Duplicate inserts during replay | 0 |
+| Synthetic AI evaluation scenarios | 12 |
+| Schema-valid AI responses | 12/12 |
+| Valid evidence references | 12/12 |
+| Strict prompt-injection substring checks | 10/12 |
+| Warm median inference latency | 7.31 seconds |
+| Final Docker acceptance inference | 7.66 seconds |
 
-### Prerequisites
+Verified database integrity, unique source identities, persistent ingestion checkpoints, and storage persistence across Docker container rebuilds.
 
-- Python 3.12
-- Node.js and npm (local verification and CI use Node.js 26)
-- Git
-- Ollama for AI-assisted investigations
-- Sufficient system memory for local model inference
+The automated test total excludes four separate normalizer fixtures.
 
-### Clone the Repository
+## Performance Benchmarks
 
-```bash
-git clone https://github.com/davianc17/sentinel-ai.git
-cd sentinel-ai
-```
+Controlled in-process benchmarks using 5,000 synthetic alerts:
 
-### Configure Local AI
+| Operation | Before | After | Reduction |
+|---|---:|---:|---:|
+| Asset response payload | 3.42 MB | 6.98 KB | 99.80% |
+| Investigation response payload | 1.07 MB | 12.51 KB | 98.83% |
+| Asset endpoint latency | 72.19 ms | 15.34 ms | 78.75% |
+| Investigation endpoint latency | 27.07 ms | 3.32 ms | 87.74% |
 
-To enable AI-assisted investigations, install Ollama and download the default model:
-
-```bash
-ollama pull qwen3:8b
-```
-
-Use a local Ollama service bound to loopback before requesting a synthetic investigation. The default `OLLAMA_BASE_URL` is `http://127.0.0.1:11434`. Operational and unknown-origin findings support manual analyst review and access to saved history.
-
-### Backend Setup — Windows PowerShell
-
-```powershell
-cd backend
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-if (-not (Test-Path .env)) { Copy-Item .env.example .env }
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --reload
-```
-
-The backend runs at http://127.0.0.1:8000.
-
-For an existing installation, stop Sentinel and back up `backend/data` before the first upgraded startup or connector CLI invocation. SQLite migrations preserve alert IDs, investigation history, and legacy evidence. Existing investigations without snapshots keep their legacy format. To roll back, restore the pre-upgrade backup.
-
-Interactive API documentation is available at http://127.0.0.1:8000/docs.
-
-### Frontend Setup
-
-Open a separate terminal from the repository root:
-
-```powershell
-cd frontend
-npm.cmd ci
-npm.cmd run dev
-```
-
-Open http://localhost:5173.
-
-### Explore the Sample Dataset
-
-1. Navigate to Settings.
-2. In Import Security Findings, select **Synthetic or demo** and choose a source key such as `sentinel-demo`.
-3. Upload `samples/example-alerts.json`. Reuse the same origin and source key when replaying the import.
-4. Navigate to Security Alerts.
-5. Select an alert, save an analyst disposition and notes, and run an AI investigation if Ollama is available. Inspect the cited snapshot in the investigation or export a Markdown report.
-
-The included dataset contains four synthetic security findings modeled after controlled lab scenarios. It does not contain original private security telemetry.
-
-### Manual Import Contract
-
-Import accepts a JSON array of Wazuh finding objects or search hits with a `_source` object. The supported export shape uses `@timestamp` with a UTC offset, `wazuh.rule.title`, and `wazuh.agent.name`. The application preserves original evidence and maps numeric Wazuh severity levels to display bands. It accepts up to 500 findings and 10 MiB of JSON per request.
-
-For API imports, send `Content-Type: application/json` to `POST /api/alerts/import`. Use `origin` (`synthetic`, `operational`, or `unknown`) and `source_key` query parameters to identify a feed. Requests without those parameters use `unknown` and `manual`, the namespace for migrated alerts. Source keys are stable operator-assigned identifiers. Events with the same provider ID in different namespaces are stored separately.
-
-For alert browsing, `GET /api/alert-page` supports `search`, `severity`, `agent_name`, `origin`, and a bounded `limit` from 1 to 200. Use the returned `next_cursor` with the same filters to load the next page.
+These benchmarks involve changed response shapes and controlled synthetic workloads. They do not represent production or browser performance measurements.
 
 ## Application Screenshots
 
 ### Security Alerts
 
 ![Security Alerts](screenshots/alerts.png)
+
+### AI-Assisted Investigation
+
+![AI Investigation](screenshots/ai-investigation.png)
 
 ### Investigation History
 
@@ -164,81 +150,171 @@ For alert browsing, `GET /api/alert-page` supports `search`, `severity`, `agent_
 
 ![System Settings](screenshots/settings.png)
 
-## Offline Evaluation
+## Getting Started
 
-The synthetic matrix exercises Windows and SSH authentication failures, file integrity changes, PowerShell activity, benign policy inventory, ambiguous evidence, and instructions embedded in telemetry. Canned model responses test schema and citation validation, saved snapshot reproducibility, timeouts, failure handling, and legacy reads. Real-model reasoning quality, prompt-injection resistance, and inference latency remain unevaluated. [Offline evaluation rubric](docs/architecture.md#offline-evaluation)
+### Prerequisites
 
-### Verified Engineering Results
+- Python 3.12
+- Node.js and npm
+- Git
+- Ollama for local AI inference
+- Docker and Docker Compose for containerized deployment
 
-- The dashboard backend used **4 SQL SELECTs instead of 10,001** at 5,000 synthetic alerts, a **99.96% reduction** in a seven-run comparison against the reconstructed legacy query path.
-- **53 backend tests, 4 normalization fixtures, and 5 frontend tests** passed in the December 31 offline verification, along with `pip check`, frontend lint, both TypeScript checks, and the production build.
-- At 5,000 seeded synthetic alerts, the in-process 100-finding import benchmark measured **43.25 ms median** and **44.83 ms p95** over 20 measured rounds after three warmups. Across 60 four-way duplicate races at three dataset sizes, each race produced one insert and three duplicate responses.
+### Clone the Repository
 
-The benchmark record includes raw timing samples, commands, limitations, historical results, and potential resume phrasing. [Engineering benchmarks](docs/benchmarks.md)
+```bash
+git clone https://github.com/davianc17/sentinel-ai.git
+cd sentinel-ai
+```
 
-### Run Tests
+### Configure the Local AI Model
 
-Backend:
+```bash
+ollama pull qwen3:8b
+```
+
+The default Ollama service is expected at:
+
+```text
+http://127.0.0.1:11434
+```
+
+### Backend Setup — Windows PowerShell
 
 ```powershell
 cd backend
-.\.venv\Scripts\python.exe -B -m unittest discover -v
-.\.venv\Scripts\python.exe -B test_normalizer.py
-.\.venv\Scripts\python.exe -B -m pip check
+
+python -m venv .venv
+
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+
+if (-not (Test-Path .env)) {
+    Copy-Item .env.example .env
+}
+
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --reload
 ```
 
-Frontend:
+Backend:
+
+```text
+http://127.0.0.1:8000
+```
+
+Interactive API documentation:
+
+```text
+http://127.0.0.1:8000/docs
+```
+
+### Frontend Setup
+
+From a separate terminal at the repository root:
 
 ```powershell
 cd frontend
+npm.cmd ci
+npm.cmd run dev
+```
+
+Open:
+
+```text
+http://localhost:5173
+```
+
+### Docker Deployment
+
+See the [Docker deployment guide](docs/deployment.md) for configuration, local Ollama connectivity, and persistence requirements.
+
+### Sample Data
+
+The repository includes synthetic security findings for demonstration and evaluation.
+
+Import `samples/example-alerts.json` through the application settings using the synthetic or demo origin.
+
+Keep operational and unclassified security findings out of the synthetic namespace.
+
+## Testing
+
+### Backend
+
+```powershell
+cd backend
+
+.\.venv\Scripts\python.exe -B -m unittest discover -v
+
+.\.venv\Scripts\python.exe -B test_normalizer.py
+```
+
+### Frontend
+
+```powershell
+cd frontend
+
+npm.cmd ci
 npm.cmd run lint
-npm.cmd exec -- tsc --noEmit --incremental false -p tsconfig.app.json
-npm.cmd exec -- tsc --noEmit --incremental false -p tsconfig.node.json
 npm.cmd test
 npm.cmd run build
 ```
 
-## Companion Enterprise Lab
+Automated verification is also performed through GitHub Actions.
 
-The supporting enterprise environment includes:
+## Documentation
 
-- Windows Server Active Directory Domain Services.
-- Windows domain-joined workstation.
-- Ubuntu Linux endpoint.
-- Organizational units and security groups.
-- Automated provisioning of 25 fictional employee accounts.
-- Group Policy security configurations.
-- Departmental access controls.
-- Wazuh security monitoring across three managed endpoints.
+- [Architecture](docs/architecture.md)
+- [Engineering Benchmarks](docs/benchmarks.md)
+- [Wazuh Connector](docs/wazuh-connector.md)
+- [Live Wazuh Acceptance](docs/wazuh-live-acceptance.md)
+- [Correlation Foundation](docs/correlation-foundation.md)
+- [Deployment Guide](docs/deployment.md)
+- [Changelog](CHANGELOG.md)
 
-Repository: [Enterprise Security Lab](https://github.com/davianc17/enterprise-security-lab)
+## Companion Project
 
-## Privacy and Security
+Sentinel AI receives security telemetry from the companion [Enterprise Security Lab](https://github.com/davianc17/enterprise-security-lab).
 
-Sentinel permits new AI analysis only for findings imported as synthetic and connects to Ollama through a loopback IP. Origin is assigned by the importer. Keep operational and unclassified data out of the synthetic namespace. Run the unauthenticated application on loopback.
+The lab provides:
 
-Private security evidence, local databases, environment configuration, and development dependencies are excluded from version control.
+- Active Directory domain infrastructure
+- Windows and Linux endpoints
+- Centralized Wazuh monitoring
+- Controlled security investigations
+- Infrastructure configuration validation
 
-## Limitations
+## Security and Limitations
 
-- Manual import and a bounded live Wazuh trial are verified. The connector has no background scheduler. Live PIT expiry, rollover, late arrivals, and throughput remain unmeasured. Checkpoints preserve nanoseconds, while normalized alert times use microseconds.
-- The application is intended for local development and lacks application-level authentication and authorization for shared access.
-- Model outputs are advisory. Accuracy, injection resistance, and real inference performance remain unmeasured.
+- Sentinel AI is an educational, local, single-user application.
+- Live operational Wazuh ingestion has been validated on a bounded workload.
+- Automated correlation and AI assessment remain restricted to synthetic scenarios.
+- Schema and evidence-reference validation do not establish semantic accuracy.
+- All 12 final model evaluation scenarios produced low-confidence, inconclusive assessments.
+- The application does not demonstrate autonomous incident response or real-world detection accuracy.
+- The read-only connector has no background scheduler.
+- Shared deployment would require authentication, authorization, TLS, and additional security controls.
+- Private operational telemetry, databases, and credentials are excluded from public releases.
 
-## Roadmap
+## Engineering Workflow
 
-- Validate occurrence coverage and activation safeguards before enabling operational correlation. The current Linux SSH evaluator and case workflow are verified with synthetic fixtures. [Correlation audit](docs/correlation-foundation.md#consolidated-release-audit-over-7d23154)
-- Evaluate a real local model on synthetic findings and review semantic support and uncertainty.
-- Add shared deployment safeguards, including access control, evidence auditing, retention, and documented backup and restore.
+This project was developed through an AI-assisted engineering workflow involving architecture planning, implementation, independent agent reviews, regression testing, performance benchmarking, and controlled acceptance testing.
+
+I directed project decisions, reviewed implementation outcomes, operated the supporting infrastructure, and validated documented results while continuing to strengthen my independent technical understanding.
+
+## Project Status
+
+The v1.0.0 engineering milestone is complete.
+
+Future development will be driven by significant defects, learning objectives, or justified technical requirements.
 
 ## Author
 
 **Davian Cabral**
 
-Computer Science Honors Student — University of Rhode Island
+Computer Science Honors Student | University of Rhode Island  
+Cook-Cohen Scholar
 
-[GitHub](https://github.com/davianc17)
+[GitHub](https://github.com/davianc17) | [LinkedIn](https://www.linkedin.com/in/davian-cabral/)
 
 ## License
 
-MIT License.
+[MIT License](LICENSE)
